@@ -130,3 +130,126 @@ func test_g09_state_changed_signal_and_invariants_hold() -> bool:
 	check_eq(seen[0], 1, "one signal per committed change:")
 	check_eq(SaveSchema.check_invariants(s.save), "")
 	return true
+
+
+# ---------------------------------------------------------------- building (G1 batch 2)
+
+func _builder(planks: int = 20) -> GameSession:
+	var inv: Array = []
+	if planks > 0:
+		InventoryRules.add(inv, "plank", planks)
+	var s := _session(inv)
+	player_pos = Vector3(20, 0, 20) # far from the registered fixtures near the origin
+	return s
+
+
+func _place(s: GameSession, x: float, z: float, r: int) -> Dictionary:
+	t += 1.0
+	return s.handle_intent({"kind": "place", "type": "plank_wall", "x": x, "z": z, "r": r})
+
+
+func test_g10_place_costs_planks_and_saves_a_snapped_record() -> bool:
+	var s := _builder()
+	var r := _place(s, 21.3, 23.9, 0)
+	check(r["ok"], r["reason"])
+	check_eq(InventoryRules.count(s.save["inventory"], "plank"), 16)
+	check_eq(s.save["structures"].size(), 1)
+	var rec: Dictionary = s.save["structures"][0]
+	check(rec["x"] == 21.0 and rec["z"] == 24.0 and rec["r"] == 0, str(rec))
+	check(is_equal_approx(rec["h"], 2.4), str(rec))
+	check_eq(SaveSchema.check_invariants(s.save), "")
+	return true
+
+
+func test_g11_place_refusals_change_nothing() -> bool:
+	var s := _builder(3)
+	check_eq(_place(s, 21, 24, 0)["reason"], "NotEnough")
+	s = _builder()
+	check(_place(s, 21, 24, 0)["ok"])
+	check_eq(_place(s, 21.4, 23.8, 0)["reason"], "Occupied", "same edge:")
+	check_eq(_place(s, 60, 60, 0)["reason"], "TooFar")
+	check_eq(_place(s, 20.2, 20.0, 0)["reason"], "PlayerInTheWay")
+	player_pos = Vector3(1, 0, 4)
+	check_eq(_place(s, 1, 2, 0)["reason"], "TooCloseToFixture", "next to the sawhorse:")
+	player_pos = Vector3(20, 0, 20)
+	check(_place(s, 23, 20, 0)["ok"], "second wall")
+	check_eq(s.handle_intent({"kind": "place", "type": "plank_wall", "x": 25, "z": 20, "r": 0})["reason"], "Cooldown")
+	check_eq(_place(s, 23, 20, 7)["reason"], "BadRotation")
+	check_eq(_place(s, NAN, 20, 0)["reason"], "BadPosition")
+	check_eq(s.save["structures"].size(), 2, "only the two valid walls:")
+	check_eq(InventoryRules.count(s.save["inventory"], "plank"), 12)
+	return true
+
+
+func test_g12_ground_and_obstacles_come_from_the_world_side() -> bool:
+	var s := _builder()
+	s.ground_provider = func(points: Array[Vector2]) -> Dictionary:
+		return {"heights": [0.0, 0.0, 0.9, 0.0, 0.0], "normals_y": [1.0, 1.0, 1.0, 1.0, 1.0]}
+	check_eq(_place(s, 23, 20, 0)["reason"], "Uneven")
+	s.ground_provider = func(points: Array[Vector2]) -> Dictionary:
+		return {"heights": [1.0, 1.2, 1.0, 1.0, 1.0], "normals_y": [1.0, 1.0, 1.0, 1.0, 1.0]}
+	s.overlap_provider = func(_b: Dictionary) -> bool: return true
+	check_eq(_place(s, 23, 20, 0)["reason"], "Blocked")
+	s.overlap_provider = func(_b: Dictionary) -> bool: return false
+	var r := _place(s, 23, 20, 0)
+	check(r["ok"], r["reason"])
+	check(is_equal_approx(r["record"]["y"], 1.0) and is_equal_approx(r["record"]["h"], 2.6), str(r["record"]))
+	return true
+
+
+func test_g13_cannot_wall_yourself_in() -> bool:
+	# 2 x 1 cell room around the player; the closing wall is away from the player,
+	# so only the enclosure rule can refuse it
+	var s := _builder(100)
+	player_pos = Vector3(21, 0, 21)
+	for w in [[21, 20, 0], [23, 20, 0], [21, 22, 0], [23, 22, 0], [20, 21, 1]]:
+		check(_place(s, w[0], w[1], w[2])["ok"], str(w))
+	var r := _place(s, 24, 21, 1) # closes the room 2.6 m from the player
+	check_eq(r["reason"], "WouldEnclose")
+	return true
+
+
+func test_g14_dismantle_refunds_and_frees_the_edge() -> bool:
+	var s := _builder(4)
+	var r := _place(s, 23, 20, 0)
+	check(r["ok"], r["reason"])
+	t += 1.0
+	var d := s.handle_intent({"kind": "dismantle", "key": r["key"]})
+	check(d["ok"], d["reason"])
+	check_eq(InventoryRules.count(s.save["inventory"], "plank"), 2, "refund 2 of 4:")
+	check_eq(s.save["structures"].size(), 0)
+	t += 1.0
+	check_eq(s.handle_intent({"kind": "dismantle", "key": r["key"]})["reason"], "UnknownStructure")
+	check_eq(s.handle_intent({"kind": "dismantle", "key": 5})["reason"], "BadIntent")
+	return true
+
+
+func test_g15_dismantle_far_or_full_pack_is_refused() -> bool:
+	var s := _builder(4)
+	var key: String = _place(s, 23, 20, 0)["key"]
+	player_pos = Vector3(60, 0, 60)
+	t += 1.0
+	check_eq(s.handle_intent({"kind": "dismantle", "key": key})["reason"], "TooFar")
+	player_pos = Vector3(20, 0, 20)
+	for i in ItemConfig.MAX_SLOTS - s.save["inventory"].size():
+		s.save["inventory"].append({"item_id": "wood", "quantity": 50})
+	t += 1.0
+	check_eq(s.handle_intent({"kind": "dismantle", "key": key})["reason"], "InventoryFull")
+	check_eq(s.save["structures"].size(), 1, "wall still there:")
+	return true
+
+
+func test_g16_built_walls_survive_save_and_reload() -> bool:
+	var s := _builder()
+	check(_place(s, 23, 20, 0)["ok"])
+	check(_place(s, 24, 21, 1)["ok"])
+	var back: Dictionary = SaveSchema.from_json(SaveSchema.to_json(s.save))["data"]
+	SaveSchema.migrate(back)
+	check(SaveSchema.normalize(back, 1)["ok"])
+	check_eq(back["structures"].size(), 2)
+	check_eq(back["quarantine"].size(), 0)
+	var s2 := GameSession.new(back)
+	s2.player_position_provider = func() -> Vector3: return player_pos
+	s2.clock = func() -> float: return t + 10.0
+	check_eq(s2.handle_intent({"kind": "place", "type": "plank_wall", "x": 23, "z": 20, "r": 0})["reason"], "Occupied", "reloaded walls still block:")
+	return true

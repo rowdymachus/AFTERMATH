@@ -24,12 +24,13 @@ static typing. Backend: decided later; local saves first.
 - A script error inside a test counts as a failure ("did not finish"); verified with a planted crash.
 - Folder layout and conventions in README.md.
 
-**G1 - rules and the trusted session** (batch 1 done, batch 2 next)
+**G1 - rules and the trusted session** (done)
 - Batch 1 (done): ItemConfig, InventoryRules, RecipeConfig, CraftingRules,
   ResourceConfig, SaveSchema v1 (migrate / normalize with quarantine / invariants / JSON),
   GameSession (harvest, craft, take_tool intents), LocalSaveBackend (safe writes).
-- Batch 2: StructureConfig + StructureGeometry + EnclosureRules port, place/dismantle
-  intents in GameSession. Done right before the wall slice.
+- Batch 2 (done): StructureConfig + StructureGeometry + EnclosureRules port (metres,
+  grid 2 m, integer edge keys), place/dismantle intents in GameSession. Ground height and
+  obstacle checks come from injected world queries (physics side in G2).
 - Deferred as specs (not ported until G3 needs them): BuildLedgerRules, region leases,
   epochs/watermarks, RegionLane, WorldStateService.
 
@@ -63,6 +64,7 @@ the client sends the same intents over the wire. Backend choice is made here.
 ## Open decisions
 
 - Backend for G3 (owner: "decide later").
-- Remote repository: the owner creates an empty private GitHub repo `AFTERMATH`;
-  then this repo is pushed there. Roblox archive stays separate and read-only.
+- Remote repository: github.com/rowdymachus/AFTERMATH (private), branch main.
+  Roblox archive stays separate and read-only.
 - Units: Roblox studs converted at ~0.28 m; ranges get re-tuned once scenes exist.
+- Wall 2.4 m high must stay above the G2 character jump; the controller is tuned to it.

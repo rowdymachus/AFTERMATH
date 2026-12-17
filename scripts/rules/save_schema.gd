@@ -15,6 +15,8 @@ extends RefCounted
 ##   - missing value-bearing fields default to zero/empty, never to something farmable
 ##   - unknown top-level fields are preserved (forward compatibility)
 ##   - every collection and number has a hard cap
+## Structure record: {"type", "x", "y", "z", "r", "h"} - snapped centre x/z, base y,
+## rotation 0/1, built height h (metres). Extra keys are kept.
 ## Not carried over (single-player, local): userId/ownership, currency, equipment,
 ## world.pending (the cross-server build ledger). They come back with G3 if needed.
 ##
@@ -29,6 +31,7 @@ const MAX_ITEM_ID_LENGTH := 64
 const MAX_STRUCTURES := 5000
 const MAX_STRUCTURE_TYPE_LENGTH := 64
 const MAX_COORD := 100_000.0
+const MAX_STRUCTURE_HEIGHT := 10.0
 const MAX_QUARANTINE_ENTRIES := 100
 const MAX_REPAIR_LOG_ENTRIES := 20
 
@@ -93,6 +96,9 @@ static func structure_problem(s: Variant) -> String:
 	var r: Variant = s.get("r")
 	if not (_is_integer(r) and (int(r) == 0 or int(r) == 1)):
 		return "invalid rotation"
+	var h: Variant = s.get("h")
+	if not _is_number(h) or h <= 0.0 or h > MAX_STRUCTURE_HEIGHT:
+		return "invalid height"
 	return ""
 
 

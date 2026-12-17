@@ -27,9 +27,22 @@ var stations: Dictionary = {}   ## station_id -> {"type", "position": Vector3}
 var givers: Dictionary = {}     ## giver_id -> {"position": Vector3}
 var player_position_provider: Callable = func() -> Vector3: return Vector3.ZERO
 var clock: Callable = func() -> float: return Time.get_ticks_msec() / 1000.0
+## World queries the session trusts (physics side). Defaults describe flat empty ground.
+## ground_provider(points: Array[Vector2]) -> {"heights": Array, "normals_y": Array}
+var ground_provider: Callable = func(points: Array[Vector2]) -> Dictionary:
+	var h: Array = []
+	var n: Array = []
+	for _p in points:
+		h.append(0.0)
+		n.append(1.0)
+	return {"heights": h, "normals_y": n}
+## overlap_provider(box: {"center", "size"}) -> true when another body is in the box
+## (terrain props, the player's own walls are checked by edge key instead).
+var overlap_provider: Callable = func(_box: Dictionary) -> bool: return false
 
 var _last_harvest_at := -INF
 var _last_craft_at := -INF
+var _last_build_at := -INF
 var dirty := false
 
 
@@ -68,6 +81,10 @@ func handle_intent(intent: Variant) -> Dictionary:
 			return _craft(intent.get("station_id"), intent.get("recipe_id"))
 		"take_tool":
 			return _take_tool(intent.get("giver_id"))
+		"place":
+			return _place(intent.get("type"), intent.get("x"), intent.get("z"), intent.get("r"))
+		"dismantle":
+			return _dismantle(intent.get("key"))
 	return _no("BadIntent")
 
 
@@ -138,6 +155,98 @@ func _take_tool(giver_id: Variant) -> Dictionary:
 	if not result["ok"]:
 		return _no("InventoryFull" if result["reason"] == "NoSpace" else result["reason"])
 	return {"ok": true, "reason": ""}
+
+
+## Place a structure. x/z are the REQUESTED point (snapped here); everything else
+## (height, base, cost) comes from config and the trusted world queries.
+func _place(type_id: Variant, x: Variant, z: Variant, rot_in: Variant) -> Dictionary:
+	var bad := StructureGeometry.validate_request(type_id, x, z, rot_in)
+	if bad != "":
+		return _no(bad)
+	var rot := int(rot_in)
+	var now: float = clock.call()
+	if now - _last_build_at < StructureConfig.COOLDOWN_SECONDS:
+		return _no("Cooldown")
+	var def: Dictionary = StructureConfig.STRUCTURES[type_id]
+	var c := StructureGeometry.snap(float(x), float(z), rot)
+	var key := StructureGeometry.edge_key(c.x, c.y, rot)
+	if save["structures"].size() >= StructureConfig.MAX_STRUCTURES:
+		return _no("TooMany")
+	if _find_structure(key) >= 0:
+		return _no("Occupied")
+	var player: Vector3 = player_position_provider.call()
+	if Vector2(player.x, player.z).distance_to(c) > StructureConfig.PLACE_RANGE + ResourceConfig.RANGE_TOLERANCE:
+		return _no("TooFar")
+	var ground: Dictionary = ground_provider.call(StructureGeometry.ground_points(type_id, c.x, c.y, rot))
+	var fit := StructureGeometry.ground_fit(type_id, ground.get("heights", []), ground.get("normals_y", []))
+	if not fit["ok"]:
+		return _no(fit["reason"])
+	var base_y: float = fit["base_y"]
+	var h: float = fit["height"]
+	if StructureGeometry.box_contains_xz(StructureGeometry.clear_box(type_id, c.x, base_y, c.y, rot, h, StructureConfig.KEEP_CLEAR_OF_PLAYER), player):
+		return _no("PlayerInTheWay")
+	var fixture_box := StructureGeometry.clear_box(type_id, c.x, base_y, c.y, rot, h, StructureConfig.KEEP_CLEAR_OF_FIXTURES)
+	for group in [nodes, stations, givers]:
+		for id in group:
+			if StructureGeometry.box_contains_xz(fixture_box, group[id]["position"]):
+				return _no("TooCloseToFixture")
+	if overlap_provider.call(StructureGeometry.overlap_box(type_id, c.x, base_y, c.y, rot, h)):
+		return _no("Blocked")
+	if EnclosureRules.would_enclose(_wall_set(), key, [Vector2(player.x, player.z)]):
+		return _no("WouldEnclose")
+	var cost: Dictionary = def["cost"]
+	var record := {"type": type_id, "x": c.x, "y": base_y, "z": c.y, "r": rot, "h": h}
+	var result := _commit(func(draft: Dictionary) -> Dictionary:
+		var r := InventoryRules.remove(draft["inventory"], cost["item_id"], cost["quantity"])
+		if not r["ok"]:
+			return r
+		draft["structures"].append(record)
+		return r)
+	if not result["ok"]:
+		return _no(result["reason"])
+	_last_build_at = now
+	return {"ok": true, "reason": "", "key": key, "record": record}
+
+
+func _dismantle(key: Variant) -> Dictionary:
+	if typeof(key) != TYPE_STRING or key.length() > MAX_ID_LENGTH:
+		return _no("BadIntent")
+	var now: float = clock.call()
+	if now - _last_build_at < StructureConfig.COOLDOWN_SECONDS:
+		return _no("Cooldown")
+	var i := _find_structure(key)
+	if i < 0:
+		return _no("UnknownStructure")
+	var rec: Dictionary = save["structures"][i]
+	var player: Vector3 = player_position_provider.call()
+	if Vector2(player.x, player.z).distance_to(Vector2(rec["x"], rec["z"])) > StructureConfig.DISMANTLE_RANGE + ResourceConfig.RANGE_TOLERANCE:
+		return _no("TooFar")
+	var refund: Dictionary = StructureConfig.STRUCTURES[rec["type"]]["refund"] if StructureConfig.STRUCTURES.has(rec["type"]) else {}
+	var result := _commit(func(draft: Dictionary) -> Dictionary:
+		draft["structures"].remove_at(i)
+		if refund.is_empty():
+			return {"ok": true, "reason": ""}
+		return InventoryRules.add(draft["inventory"], refund["item_id"], refund["quantity"]))
+	if not result["ok"]:
+		return _no("InventoryFull" if result["reason"] == "NoSpace" else result["reason"])
+	_last_build_at = now
+	return {"ok": true, "reason": "", "key": key}
+
+
+## Edge key -> index in save.structures, or -1.
+func _find_structure(key: String) -> int:
+	for i in save["structures"].size():
+		var s: Dictionary = save["structures"][i]
+		if StructureGeometry.edge_key(s["x"], s["z"], int(s["r"])) == key:
+			return i
+	return -1
+
+
+func _wall_set() -> Dictionary:
+	var w := {}
+	for s in save["structures"]:
+		w[StructureGeometry.edge_key(s["x"], s["z"], int(s["r"]))] = true
+	return w
 
 
 # ---------------------------------------------------------------- helpers

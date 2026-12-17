@@ -35,7 +35,7 @@ func test_s01_template_is_valid_and_round_trips() -> bool:
 func test_s02_inventory_survives_json_with_int_quantities() -> bool:
 	var d := _fresh()
 	check(InventoryRules.add(d["inventory"], "wood", 7)["ok"])
-	d["structures"].append({"type": "plank_wall", "x": 4.0, "y": 0.0, "z": -8.0, "r": 1})
+	d["structures"].append({"type": "plank_wall", "x": 4.0, "y": 0.0, "z": -8.0, "r": 1, "h": 2.4})
 	check_eq(SaveSchema.check_invariants(d), "")
 	var d2: Dictionary = SaveSchema.from_json(SaveSchema.to_json(d))["data"]
 	SaveSchema.migrate(d2)
@@ -98,15 +98,17 @@ func test_s05_wrong_container_types_are_quarantined() -> bool:
 
 func test_s06_bad_structures_are_quarantined() -> bool:
 	var d := {"schema_version": 1, "inventory": [], "structures": [
+		{"type": "plank_wall", "x": 0, "y": 0, "z": 0, "r": 0, "h": 2.4},
+		{"type": "plank_wall", "x": INF, "y": 0, "z": 0, "r": 0, "h": 2.4},
+		{"type": "plank_wall", "x": 0, "y": 0, "z": 0, "r": 2, "h": 2.4},
+		{"type": "", "x": 0, "y": 0, "z": 0, "r": 0, "h": 2.4},
+		{"type": "plank_wall", "x": 1.0e9, "y": 0, "z": 0, "r": 0, "h": 2.4},
 		{"type": "plank_wall", "x": 0, "y": 0, "z": 0, "r": 0},
-		{"type": "plank_wall", "x": INF, "y": 0, "z": 0, "r": 0},
-		{"type": "plank_wall", "x": 0, "y": 0, "z": 0, "r": 2},
-		{"type": "", "x": 0, "y": 0, "z": 0, "r": 0},
-		{"type": "plank_wall", "x": 1.0e9, "y": 0, "z": 0, "r": 0},
+		{"type": "plank_wall", "x": 0, "y": 0, "z": 0, "r": 0, "h": -1},
 	]}
 	check(SaveSchema.normalize(d, NOW)["ok"])
 	check_eq(d["structures"].size(), 1)
-	check_eq(d["quarantine"].size(), 4)
+	check_eq(d["quarantine"].size(), 6)
 	return true
 
 
@@ -175,7 +177,7 @@ func test_s12_invariants_catch_planted_corruption() -> bool:
 		"too many stacks": func(d):
 			for i in ItemConfig.MAX_SLOTS + 1:
 				d["inventory"].append({"item_id": "wood", "quantity": 1}),
-		"bad structure": func(d): d["structures"].append({"type": "plank_wall", "x": NAN, "y": 0, "z": 0, "r": 0}),
+		"bad structure": func(d): d["structures"].append({"type": "plank_wall", "x": NAN, "y": 0, "z": 0, "r": 0, "h": 2.4}),
 		"wrong version": func(d): d["schema_version"] = 2,
 		"inventory not array": func(d): d["inventory"] = {},
 	}
