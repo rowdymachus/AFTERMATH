@@ -1,8 +1,9 @@
 class_name UnitTest
 extends RefCounted
 ## Base class for tests. Every method whose name starts with "test_" is a case.
-## GDScript has no exceptions, so checks record failures instead of throwing;
-## a case passes when it records none.
+## GDScript has no exceptions, so checks record failures instead of throwing.
+## A case passes when it records none AND returns true: every test ends with
+## `return true`, so a script error that aborts it midway is reported as a failure.
 
 var _failures: Array[String] = []
 

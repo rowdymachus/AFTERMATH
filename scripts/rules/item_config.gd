@@ -4,7 +4,7 @@ extends RefCounted
 ## Ids are saved in player data: never rename one once shipped.
 ## Pure data, no engine dependencies.
 
-## Gameplay inventory capacity in stacks (the save schema has a higher hard cap).
+## Inventory capacity in stacks. SaveSchema uses the same cap: extra stacks in a loaded save go to quarantine.
 const MAX_SLOTS: int = 20
 
 const ITEMS: Dictionary = {

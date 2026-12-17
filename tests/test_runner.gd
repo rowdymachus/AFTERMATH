@@ -24,8 +24,13 @@ static func run_all() -> Dictionary:
 			if not name.begins_with("test_"):
 				continue
 			suite._reset()
-			suite.call(name)
+			var finished: Variant = suite.call(name)
 			var failures := suite._take_failures()
+			if finished != true:
+				# GDScript has no exceptions: a script error aborts the method and it
+				# returns null. Every test ends with `return true`, so anything else
+				# means the case did not run to the end.
+				failures.append("did not finish (script error or missing `return true`)")
 			if failures.is_empty():
 				passed += 1
 				lines.append("  PASS %s.%s" % [suite_name, name])
