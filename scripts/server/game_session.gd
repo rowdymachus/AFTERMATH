@@ -177,8 +177,10 @@ func _place(type_id: Variant, x: Variant, z: Variant, rot_in: Variant) -> Dictio
 	var player: Vector3 = player_position_provider.call()
 	if Vector2(player.x, player.z).distance_to(c) > StructureConfig.PLACE_RANGE + ResourceConfig.RANGE_TOLERANCE:
 		return _no("TooFar")
-	var ground: Dictionary = ground_provider.call(StructureGeometry.ground_points(type_id, c.x, c.y, rot))
-	var fit := StructureGeometry.ground_fit(type_id, ground.get("heights", []), ground.get("normals_y", []))
+	var ground: Variant = ground_provider.call(StructureGeometry.ground_points(type_id, c.x, c.y, rot))
+	if typeof(ground) != TYPE_DICTIONARY or typeof(ground.get("heights")) != TYPE_ARRAY or typeof(ground.get("normals_y")) != TYPE_ARRAY:
+		return _no("NoGround") # fail closed on a broken world query
+	var fit := StructureGeometry.ground_fit(type_id, ground["heights"], ground["normals_y"])
 	if not fit["ok"]:
 		return _no(fit["reason"])
 	var base_y: float = fit["base_y"]
@@ -190,7 +192,7 @@ func _place(type_id: Variant, x: Variant, z: Variant, rot_in: Variant) -> Dictio
 		for id in group:
 			if StructureGeometry.box_contains_xz(fixture_box, group[id]["position"]):
 				return _no("TooCloseToFixture")
-	if overlap_provider.call(StructureGeometry.overlap_box(type_id, c.x, base_y, c.y, rot, h)):
+	if overlap_provider.call(StructureGeometry.overlap_box(type_id, c.x, base_y, c.y, rot, h)) != false: # anything but a clear "false" blocks
 		return _no("Blocked")
 	if EnclosureRules.would_enclose(_wall_set(), key, [Vector2(player.x, player.z)]):
 		return _no("WouldEnclose")

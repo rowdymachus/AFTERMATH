@@ -23,8 +23,12 @@ const TMP := "save.json.tmp"
 const BAK := "save.json.bak"
 
 var dir_path: String
-## Test hook: stop after this write step (1, 2) to simulate a crash. 0 = off.
+## Test hooks (stay off in the game):
+## crash_after_step: stop after write step 1 or 2, as if the process died there. 0 = off.
+## fault: make one operation fail as the OS could ("temp_open", "readback",
+## "rename_main", "rename_tmp"). "" = off.
 var crash_after_step := 0
+var fault := ""
 
 
 func _init(directory: String = "user://saves/slot_1") -> void:
@@ -43,7 +47,7 @@ func save(data: Dictionary) -> Dictionary:
 		return {"ok": false, "reason": "refusing to write invalid save: " + problem}
 	var text := SaveSchema.to_json(data)
 
-	var f := FileAccess.open(_p(TMP), FileAccess.WRITE)
+	var f := FileAccess.open(_p(TMP), FileAccess.WRITE) if fault != "temp_open" else null
 	if f == null:
 		return {"ok": false, "reason": "cannot open temp file: %s" % error_string(FileAccess.get_open_error())}
 	f.store_string(text)
@@ -53,7 +57,7 @@ func save(data: Dictionary) -> Dictionary:
 	if write_err != OK:
 		return {"ok": false, "reason": "temp write failed: %s" % error_string(write_err)}
 	var check := FileAccess.get_file_as_string(_p(TMP))
-	if check != text:
+	if check != text or fault == "readback":
 		return {"ok": false, "reason": "temp file read-back mismatch"}
 	if crash_after_step == 1:
 		return {"ok": false, "reason": "simulated crash after step 1"}
@@ -66,13 +70,13 @@ func save(data: Dictionary) -> Dictionary:
 			var rm := dir.remove(BAK)
 			if rm != OK:
 				return {"ok": false, "reason": "cannot remove old backup: %s" % error_string(rm)}
-		var mv := dir.rename(MAIN, BAK)
+		var mv := dir.rename(MAIN, BAK) if fault != "rename_main" else ERR_FILE_CANT_WRITE
 		if mv != OK:
 			return {"ok": false, "reason": "cannot move save to backup: %s" % error_string(mv)}
 	if crash_after_step == 2:
 		return {"ok": false, "reason": "simulated crash after step 2"}
 
-	var final := dir.rename(TMP, MAIN)
+	var final := dir.rename(TMP, MAIN) if fault != "rename_tmp" else ERR_FILE_CANT_WRITE
 	if final != OK:
 		return {"ok": false, "reason": "cannot move temp into place: %s" % error_string(final)}
 	return {"ok": true, "reason": ""}

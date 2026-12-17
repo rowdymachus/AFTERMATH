@@ -29,6 +29,11 @@ server (G3); it is not anti-cheat.
 - Every test method ends with `return true`; a script error midway is reported as "did not finish".
 - Save tests write only under `user://test_saves/` and remove their own folders.
 - **Headless:** `godot --headless --path . -s res://tests/cli.gd` (exit code 0 = all passed).
+- **Slice (real scene + physics):** `godot --headless --path . -s res://tests/slice_cli.gd`.
+
+## Playing the slice
+
+Open `scenes/main.tscn` and press F6. Controls: WASD, mouse, Space, E use, B place wall, R rotate, X dismantle, F5 save.
 
 ## Rules carried over
 

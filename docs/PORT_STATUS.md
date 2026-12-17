@@ -19,9 +19,41 @@ Roblox model tests at freeze: 168 (all passing in Studio, DEV v44).
 New Godot-only tests: JSON float round trip (1), SaveSchema structures/garbage/JSON (S02, S06, S13),
 GameSession (16, incl. place/dismantle/enclosure/reload), LocalSaveBackend on the real filesystem (9).
 
-Current run: 74 passed, 0 failed, 6 files - headless Godot 4.8 in the cloud workspace.
+Current run: 85 unit tests passed, 0 failed, 7 files; G2 slice scene test 38 passed, 0 failed - headless Godot 4.8 in the cloud workspace.
 Planted-bug checks (throwaway copies, not committed): inventory all-or-nothing removed,
 crafting tool rule off, schema quarantine skipped, coordinate cap removed, session range
 check removed, crash inside a test, enclosure check removed from the session, enclosure window off by one, overlap end inset removed - each was caught. One planted bug (partial commit in
 GameSession._commit) was not observable, because every change function is itself
 all-or-nothing; G08 still checks that a refusal leaves the save byte-identical.
+
+## Per-case ledger
+
+| Roblox id | Status | Godot test / reason |
+| --- | --- | --- |
+| I01-I10, I12 | ported | test_inventory_rules.gd test_i01..test_i12 (same numbers) |
+| I11 | adapted | slot/stack caps in test_i11; schema half in test_save_schema.gd test_s04 |
+| U0-U8 | ported | test_crafting_rules.gd test_u0..test_u8 |
+| T01 | adapted | s01 (no owner field in single-player) |
+| T02 | adapted | s01, s02 (JSON round trip; floats back to int) |
+| T03 | adapted | s08 |
+| T04 | adapted | s03 |
+| T05 | adapted | s05 |
+| T06 | deferred | no currency in the slice |
+| T07 | deferred | no stats in the slice |
+| T08 | deferred | no owner id in a local save; returns with G3 accounts |
+| T09 | adapted | s10 (FutureVersion), backend b07 |
+| T10 | adapted | s11 |
+| T11 | adapted | s12 |
+| T12 | adapted | s09 |
+| T13 | adapted | s07 |
+| T14 | adapted | s14 |
+| T15 | deferred | no saved position in the slice |
+| T16 | deferred | no client snapshot (single process) |
+| T17-T19, T21 | deferred | world.pending ledger is a G3 spec |
+| T20 | adapted | s05 (structures of the wrong shape) |
+| S1-S6 | adapted | test_structure_rules.gd test_s1..test_s6 (metres) |
+| E0-E6 | adapted | test_structure_rules.gd test_e0..test_e6 (metres) |
+| W1-W8 | deferred | WorldStateRules leases/ops: G3 spec |
+| L1-L6 | deferred | LeaseClient: G3 spec |
+| Movement (15), Path (16), Air (25) | deferred | re-derived for Godot physics; slice covers jump height only |
+| BuildLedger (31), RegionLane (8), WorldStateService (4) | deferred | G3 spec |

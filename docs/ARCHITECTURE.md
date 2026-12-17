@@ -1,0 +1,47 @@
+# Architecture notes (G2)
+
+## Coordinates and grid
+- Godot axes: X east, Y up, Z south (Godot default; forward is -Z). Units: metres.
+- Grid G = 2.0 m. Cell (i, j) covers x in [2i, 2i+2), z in [2j, 2j+2); a position's
+  cell is floor(x / 2), floor(z / 2). -0.0 lands in cell 0.
+- Rotation r: 0 = wall runs along X, 1 = wall runs along Z (a 90 degree turn about Y).
+- Snap (StructureGeometry.snap): r=0 centre (2k+1, 2m) with k = floor(x/2),
+  m = floor(z/2 + 0.5) (ties at .5 round up); r=1 centre (2k, 2m+1) with
+  k = floor(x/2 + 0.5), m = floor(z/2).
+- Edge key: "r:k:m" with the integer indices above. Unique per wall slot; used as the
+  structure id for dismantle and by EnclosureRules.
+- Studs to metres is a design conversion (~0.28 m/stud), not an exact equivalence.
+
+## Intent contract (GameSession.handle_intent)
+Every intent is a Dictionary with a string "kind". Unknown kinds, wrong types or
+malformed ids -> "BadIntent". Extra fields are ignored. Ids: 1-64 chars [A-Za-z0-9_:].
+
+| kind | fields | checks (in order) | on success |
+| --- | --- | --- | --- |
+| harvest | node_id | cooldown 0.9 s, node exists, not depleted (regrow), range, owns tool kind/tier | +yield to pack; node remaining -1 |
+| craft | station_id, recipe_id | cooldown 1 s, station, recipe, recipe fits station, range | CraftingRules.apply |
+| take_tool | giver_id | giver, range, not already owned | +1 starter axe |
+| place | type, x, z, r | type/number/rotation valid, cooldown 0.5 s, cap, edge free, range, ground fit (world query), player clear, fixture clear, overlap (world query), enclosure | -cost, +record {type,x,y,z,r,h} |
+| dismantle | key | key string, cooldown, record exists, range | -record, +refund |
+
+Invariants for every action:
+- All checks run before any mutation. The mutation runs on a deep copy (draft).
+- The draft must pass SaveSchema.check_invariants(); only then does it replace the
+  live save, once. A refusal leaves the save byte-identical (tests G08, G11, slice).
+- Quantities, recipes, costs, refunds, positions of fixtures and the player, ground
+  height and obstacles never come from the intent.
+- World queries fail closed: a missing/malformed ground answer -> NoGround; any
+  overlap answer other than `false` -> Blocked; a missing physics space -> blocked.
+- Single-player: this is an architecture boundary, not security. A local player can
+  edit the process or the save file.
+
+## Collision layers
+1 ground · 2 fixtures (tree, sawhorse, rack) · 3 walls (bit value 4) · 4 player (8).
+Ground raycasts: layer 1 only. Overlap query: fixtures + walls. Player collides with 1-3.
+
+## Scene (G2 slice)
+`scenes/main.tscn` -> `scripts/main.gd` builds the greybox in code. `WorldAdapter`
+(trusted) owns GameSession + LocalSaveBackend, answers world queries with Jolt physics,
+rebuilds wall bodies from save records, autosaves every 30 s when dirty and on window
+close / scene exit. `PlayerController` and `Hud` are client side: input and display only.
+If the save cannot be loaded the game does not start and writes nothing.
