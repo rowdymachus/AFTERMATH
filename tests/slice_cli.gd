@@ -10,16 +10,35 @@ var failures: Array[String] = []
 var passes := 0
 
 
+const WATCHDOG_SECONDS := 150.0
+var _finished := false
+
+
 func _initialize() -> void:
+	# GDScript has no exceptions: a script error inside _run() stops the coroutine and
+	# the run would hang. The watchdog turns that into a loud failure.
+	create_timer(WATCHDOG_SECONDS).timeout.connect(func() -> void:
+		if not _finished:
+			print("  FAIL WATCHDOG: the slice run did not finish in %d s (script error or hang). Last check: SL%02d" % [WATCHDOG_SECONDS, _n])
+			print("AFTERMATH slice: %d passed, %d failed + did not finish" % [passes, failures.size()])
+			quit(1))
 	_run.call_deferred()
 
 
+var _n := 0
+
+
+## Checks are numbered SL01, SL02, ... in run order; every line is printed so the
+## report can cite exact IDs.
 func check(cond: bool, what: String) -> void:
+	_n += 1
+	var id := "SL%02d" % _n
 	if cond:
 		passes += 1
+		print("  PASS %s %s" % [id, what])
 	else:
-		failures.append(what)
-		print("  FAIL ", what)
+		failures.append(id)
+		print("  FAIL %s %s" % [id, what])
 
 
 func _frames(n: int) -> void:
@@ -179,23 +198,74 @@ func _run() -> void:
 	check(main2.started, "reload succeeds")
 	check(JSON.stringify(w2.session.save["inventory"]) == expected, "inventory identical after reload")
 	check(w2.wall_keys().size() == 0, "no walls after reload (dismantled one stays gone)")
+	check(w2.session.node_remaining("oak_1") == 0, "tree still depleted after reload")
+	check(main2.get_node("oak_1").scale.y < 0.5, "tree loads as a stump")
+	await _stand(main2, Vector3(4.0, 0, 0), Vector3(6, 0.6, 0))
+	check(main2.player.use()["reason"] == "Depleted", "reloaded stump cannot be chopped")
+	check(InventoryRules.count(w2.session.save["inventory"], "wood") == 2, "no wood from the stump")
 
-	# place -> quit -> reload keeps the wall: hand the session 4 planks through a craft-free path
-	# is not allowed (no cheats). Use the test save instead: write a save with planks, reload.
+	# keep-clear checks against every fixture type, with the real fixture bodies
+	for fx in [["tree", Vector3(6, 0, -4), Vector3(6.5, 0, -2)], ["sawhorse", Vector3(0, 0, 2), Vector3(0.5, 0, 4)],
+			["rack", Vector3(-6, 0, -4), Vector3(-5.5, 0, -2)]]:
+		main2.player.global_position = fx[1]
+		await _frames(2)
+		var r: Dictionary = w2.request({"kind": "place", "type": "plank_wall", "x": fx[2].x, "z": fx[2].z, "r": 0})
+		check(r["reason"] == "TooCloseToFixture", "keep clear of the %s (got %s)" % [fx[0], r["reason"]])
 	main2.queue_free()
 	await _frames(2)
+
+	# a save with planks (test setup, not a cheat path in the game): more structures
 	var s := SaveSchema.create_template()
 	SaveSchema.normalize(s, 1)
-	InventoryRules.add(s["inventory"], "plank", 8)
+	InventoryRules.add(s["inventory"], "plank", 12)
 	LocalSaveBackend.new(SAVE_DIR).save(s)
 	var main3: Node = await _load_main()
+	var w3: WorldAdapter = main3.world
 	await _stand(main3, Vector3(0, 0, -8), Vector3(0.3, 0, -11.2))
 	var placed3: Dictionary = main3.player.place()
 	check(placed3["ok"], "place on reloaded save (%s)" % placed3.get("reason"))
+	await _frames(2)
+	# a second, different structure meeting the first at a corner: real overlap query must not block it
+	await create_timer(0.6).timeout
+	var corner := w3.request({"kind": "place", "type": "plank_wall", "x": 0.1, "z": -11.3, "r": 1})
+	check(corner["ok"], "perpendicular wall at the corner allowed (%s)" % corner.get("reason"))
+	await _frames(2)
+	check(w3.wall_keys().size() == 2, "two wall bodies")
+	# player keep-clear: a wall through the player's own spot
+	await create_timer(0.6).timeout
+	var feet := w3.request({"kind": "place", "type": "plank_wall", "x": 0.3, "z": -8.0, "r": 0})
+	check(feet["reason"] == "PlayerInTheWay", "wall through the player refused (got %s)" % feet["reason"])
+	# an unregistered prop (fixture layer) in the way: only the physics overlap query can see it
+	var crate := StaticBody3D.new()
+	crate.collision_layer = WorldAdapter.LAYER_FIXTURE
+	var cc := CollisionShape3D.new()
+	var cs := BoxShape3D.new()
+	cs.size = Vector3(0.8, 0.8, 0.8)
+	cc.shape = cs
+	crate.add_child(cc)
+	crate.position = Vector3(3, 0.4, -12)
+	main3.add_child(crate)
+	await _frames(2)
+	var blocked := w3.request({"kind": "place", "type": "plank_wall", "x": 3.0, "z": -12.1, "r": 0})
+	check(blocked["reason"] == "Blocked", "prop in the way: Blocked by the physics query (got %s)" % blocked["reason"])
+	var keys3: Array = w3.wall_keys()
+	keys3.sort()
+	var planks3 := InventoryRules.count(w3.session.save["inventory"], "plank")
 	main3.queue_free()
 	await _frames(2)
+
+	# first load: walls exist as physics bodies immediately and block their edges
 	var main4: Node = await _load_main()
-	check(main4.world.wall_keys() == [placed3.get("key")], "wall rebuilt from the save after reload")
+	var w4: WorldAdapter = main4.world
+	var keys4: Array = w4.wall_keys()
+	keys4.sort()
+	check(keys4 == keys3, "walls rebuilt from the save on first load")
+	check(InventoryRules.count(w4.session.save["inventory"], "plank") == planks3 and planks3 == 4, "planks 12 - 8 = 4 after reload")
+	var body: StaticBody3D = w4._walls[placed3.get("key")]
+	check(body.collision_layer == WorldAdapter.LAYER_WALL, "rebuilt wall is on the wall layer")
+	var ray := PhysicsRayQueryParameters3D.create(body.global_position + Vector3(0, 0, 3), body.global_position - Vector3(0, 0, 3), WorldAdapter.LAYER_WALL)
+	var hit: Dictionary = main4.get_world_3d().direct_space_state.intersect_ray(ray)
+	check(not hit.is_empty() and hit["collider"].get_meta("structure_key") == placed3.get("key"), "physics ray hits the rebuilt wall")
 	await _stand(main4, Vector3(0, 0, -8), Vector3(0.3, 0, -11.2))
 	check(main4.player.place()["reason"] == "Occupied", "reloaded wall still occupies its edge")
 	main4.queue_free()
@@ -215,5 +285,6 @@ func _run() -> void:
 	check(FileAccess.get_file_as_string(SAVE_DIR.path_join("save.json")) == "{broken", "broken save not overwritten on exit")
 
 	_clean_dir()
+	_finished = true
 	print("AFTERMATH slice: %d passed, %d failed" % [passes, failures.size()])
 	quit(0 if failures.is_empty() else 1)

@@ -33,7 +33,7 @@ server (G3); it is not anti-cheat.
 
 ## Playing the slice
 
-Open `scenes/main.tscn` and press F6. Controls: WASD, mouse, Space, E use, B place wall, R rotate, X dismantle, F5 save.
+Press F5 (main scene is `scenes/main.tscn`) or open it and press F6. Controls: WASD, mouse, Space, E use, B place wall, R rotate, X dismantle, F5 save.
 
 ## Rules carried over
 

@@ -26,6 +26,7 @@ func _ready() -> void:
 	add_child(hud)
 	hud.bind(world)
 	started = world.start(save_dir, player)
+	print("[main] AFTERMATH slice started=%s save_dir=%s" % [started, save_dir])
 	if not started:
 		player.set_physics_process(false)
 		return

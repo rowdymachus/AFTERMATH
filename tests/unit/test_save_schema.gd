@@ -50,7 +50,7 @@ func test_s02_inventory_survives_json_with_int_quantities() -> bool:
 
 func test_s03_bad_stacks_are_quarantined_not_dropped() -> bool:
 	var d := {
-		"schema_version": 1,
+		"schema_version": 2,
 		"inventory": [
 			{"item_id": "wood", "quantity": 5},
 			{"item_id": "wood", "quantity": -3},
@@ -77,7 +77,7 @@ func test_s04_i11_more_stacks_than_slots_quarantines_the_extra() -> bool:
 	var inv: Array = []
 	for i in ItemConfig.MAX_SLOTS + 3:
 		inv.append({"item_id": "junk_%d" % i, "quantity": 1})
-	var d := {"schema_version": 1, "inventory": inv, "structures": []}
+	var d := {"schema_version": 2, "inventory": inv, "structures": []}
 	check(SaveSchema.normalize(d, NOW)["ok"])
 	check_eq(d["inventory"].size(), ItemConfig.MAX_SLOTS)
 	check_eq(d["quarantine"].size(), 3)
@@ -86,7 +86,7 @@ func test_s04_i11_more_stacks_than_slots_quarantines_the_extra() -> bool:
 
 
 func test_s05_wrong_container_types_are_quarantined() -> bool:
-	var d := {"schema_version": 1, "inventory": {"wood": 5}, "structures": "nope", "quarantine": "x"}
+	var d := {"schema_version": 2, "inventory": {"wood": 5}, "structures": "nope", "quarantine": "x"}
 	check(SaveSchema.normalize(d, NOW)["ok"])
 	check_eq(d["inventory"], [])
 	check_eq(d["structures"], [])
@@ -97,7 +97,7 @@ func test_s05_wrong_container_types_are_quarantined() -> bool:
 
 
 func test_s06_bad_structures_are_quarantined() -> bool:
-	var d := {"schema_version": 1, "inventory": [], "structures": [
+	var d := {"schema_version": 2, "inventory": [], "structures": [
 		{"type": "plank_wall", "x": 0, "y": 0, "z": 0, "r": 0, "h": 2.4},
 		{"type": "plank_wall", "x": INF, "y": 0, "z": 0, "r": 0, "h": 2.4},
 		{"type": "plank_wall", "x": 0, "y": 0, "z": 0, "r": 2, "h": 2.4},
@@ -113,14 +113,14 @@ func test_s06_bad_structures_are_quarantined() -> bool:
 
 
 func test_s07_unknown_top_level_fields_are_preserved() -> bool:
-	var d := {"schema_version": 1, "inventory": [], "structures": [], "from_the_future": {"a": 1}}
+	var d := {"schema_version": 2, "inventory": [], "structures": [], "from_the_future": {"a": 1}}
 	check(SaveSchema.normalize(d, NOW)["ok"])
 	check(d.has("from_the_future") and d["from_the_future"]["a"] == 1)
 	return true
 
 
 func test_s08_missing_fields_default_to_empty_never_farmable() -> bool:
-	var d := {"schema_version": 1}
+	var d := {"schema_version": 2}
 	check(SaveSchema.normalize(d, NOW)["ok"])
 	check_eq(d["inventory"], [])
 	check_eq(d["structures"], [])
@@ -132,7 +132,7 @@ func test_s09_quarantine_full_is_a_hard_error() -> bool:
 	var inv: Array = []
 	for i in SaveSchema.MAX_QUARANTINE_ENTRIES + 1:
 		inv.append({"item_id": "wood", "quantity": -1})
-	var d := {"schema_version": 1, "inventory": inv, "structures": []}
+	var d := {"schema_version": 2, "inventory": inv, "structures": []}
 	var r := SaveSchema.normalize(d, NOW)
 	check(not r["ok"])
 	check_eq(r["hard_error"], "QuarantineFull")
@@ -145,8 +145,8 @@ func test_s10_migrate_versions() -> bool:
 	check_eq(SaveSchema.migrate({"schema_version": 1.0})["status"], "Ok", "JSON float version:")
 	var no_version := {}
 	check_eq(SaveSchema.migrate(no_version)["status"], "Ok")
-	check_eq(no_version["schema_version"], 1)
-	check_eq(SaveSchema.migrate({"schema_version": 2})["status"], "FutureVersion")
+	check_eq(no_version["schema_version"], SaveSchema.CURRENT_VERSION, "missing version assumed v1 then migrated:")
+	check_eq(SaveSchema.migrate({"schema_version": SaveSchema.CURRENT_VERSION + 1})["status"], "FutureVersion")
 	check_eq(SaveSchema.migrate({"schema_version": 0})["status"], "Failed")
 	check_eq(SaveSchema.migrate({"schema_version": "1"})["status"], "Failed")
 	check_eq(SaveSchema.migrate([])["status"], "Failed")
@@ -178,7 +178,9 @@ func test_s12_invariants_catch_planted_corruption() -> bool:
 			for i in ItemConfig.MAX_SLOTS + 1:
 				d["inventory"].append({"item_id": "wood", "quantity": 1}),
 		"bad structure": func(d): d["structures"].append({"type": "plank_wall", "x": NAN, "y": 0, "z": 0, "r": 0, "h": 2.4}),
-		"wrong version": func(d): d["schema_version"] = 2,
+		"wrong version": func(d): d["schema_version"] = SaveSchema.CURRENT_VERSION + 1,
+		"bad resource": func(d): d["resources"]["oak_1"] = {"remaining": -1, "regrow_at": 0},
+		"resources not dict": func(d): d["resources"] = [],
 		"inventory not array": func(d): d["inventory"] = {},
 	}
 	for name in plants:
@@ -203,4 +205,42 @@ func test_s14_repair_log_is_capped() -> bool:
 		SaveSchema.normalize(d, NOW + i)
 	check_eq(d["repair_log"].size(), SaveSchema.MAX_REPAIR_LOG_ENTRIES)
 	check_eq(d["repair_log"][-1]["at"], NOW + SaveSchema.MAX_REPAIR_LOG_ENTRIES + 4, "newest kept:")
+	return true
+
+
+
+func test_s15_v1_to_v2_adds_resources_and_keeps_everything_else() -> bool:
+	var v1 := {"schema_version": 1, "inventory": [{"item_id": "wood", "quantity": 3}], "structures": [], "extra": 7}
+	check_eq(SaveSchema.migrate(v1)["status"], "Ok")
+	check_eq(v1["schema_version"], 2)
+	check_eq(v1["resources"], {})
+	check(v1["extra"] == 7 and v1["inventory"][0]["quantity"] == 3, "untouched")
+	var odd := {"schema_version": 1, "resources": "weird"}
+	SaveSchema.migrate(odd)
+	check_eq(odd["resources"], "weird", "existing value kept by the migration:")
+	check(SaveSchema.normalize(odd, NOW)["ok"])
+	check_eq(odd["resources"], {}, "then quarantined by normalize:")
+	check("resources" in _q_fields(odd), str(_q_fields(odd)))
+	return true
+
+
+func test_s16_resource_entries_validated_and_round_trip() -> bool:
+	var d := {"schema_version": 2, "resources": {
+		"oak_1": {"remaining": 0, "regrow_at": 1_800_000_180},
+		"oak_2": {"remaining": 2.0, "regrow_at": 0.0},
+		"bad id!": {"remaining": 1, "regrow_at": 0},
+		"oak_3": {"remaining": -1, "regrow_at": 0},
+		"oak_4": {"remaining": 1},
+		"oak_5": "nope",
+	}}
+	check(SaveSchema.normalize(d, NOW)["ok"])
+	check_eq(d["resources"].keys().size(), 2)
+	check_eq(typeof(d["resources"]["oak_2"]["remaining"]), TYPE_INT)
+	check_eq(d["quarantine"].size(), 4)
+	check_eq(SaveSchema.check_invariants(d), "")
+	var back: Dictionary = SaveSchema.from_json(SaveSchema.to_json(d))["data"]
+	SaveSchema.migrate(back)
+	SaveSchema.normalize(back, NOW)
+	check_eq(back["resources"]["oak_1"]["regrow_at"], 1_800_000_180)
+	check_eq(SaveSchema.check_invariants(back), "")
 	return true

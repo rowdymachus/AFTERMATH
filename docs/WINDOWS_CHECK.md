@@ -13,12 +13,14 @@ github.com/godotengine/godot-builds/releases/tag/4.8-stable)
   (verified in the cloud workspace). Engine build: 4.8.stable.official.6b1d9928d.
 
 ## Steps for the owner (about 5 minutes)
+0. Get the latest code: the PC folder is older than the repo. Either clone/pull
+   github.com/rowdymachus/AFTERMATH into the project folder, or ask Claude to copy the files over.
 1. Godot: Help > About. It must say `4.8.stable.official.6b1d9928d`.
 2. If the downloaded zip is still there, in PowerShell:
    `certutil -hashfile "$HOME\Downloads\Godot_v4.8-stable_win64.exe.zip" SHA512`
    and compare with the win64 hash above.
-3. Open `tests/TestRunner.tscn`, press F6. Expected: `AFTERMATH tests: 85 passed, 0 failed (7 files)`.
+3. Open `tests/TestRunner.tscn`, press F6. Expected: `AFTERMATH tests: 88 passed, 0 failed (7 files)`.
    This runs the save tests (including the failure matrix) on the Windows filesystem.
-4. Open `scenes/main.tscn`, press F6, play the loop: E on the rack (axe), E on the tree
+4. Press F5 (runs the project main scene, scenes/main.tscn), play the loop: E on the rack (axe), E on the tree
    x4, E on the sawhorse x2, look at the ground and press B, X on the wall, close the
-   window, start again. Report what you saw.
+   window, start again: the tree must still be a stump, the pack the same. Report what you saw.

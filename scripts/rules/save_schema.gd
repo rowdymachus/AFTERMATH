@@ -15,6 +15,8 @@ extends RefCounted
 ##   - missing value-bearing fields default to zero/empty, never to something farmable
 ##   - unknown top-level fields are preserved (forward compatibility)
 ##   - every collection and number has a hard cap
+## Resource state (v2): resources[node_id] = {"remaining": int, "regrow_at": unix seconds}.
+## A node with no entry is untouched (full). Only depleted/partly harvested nodes are stored.
 ## Structure record: {"type", "x", "y", "z", "r", "h"} - snapped centre x/z, base y,
 ## rotation 0/1, built height h (metres). Extra keys are kept.
 ## Not carried over (single-player, local): userId/ownership, currency, equipment,
@@ -23,7 +25,7 @@ extends RefCounted
 ## JSON note: Godot's JSON parser returns every number as float, so integer checks
 ## accept whole finite floats and normalize() converts them back to int.
 
-const CURRENT_VERSION := 1
+const CURRENT_VERSION := 2
 
 const MAX_INVENTORY_STACKS := ItemConfig.MAX_SLOTS # the pack size; extra stacks are quarantined, not dropped
 const MAX_STACK_QUANTITY := 1_000_000
@@ -35,9 +37,21 @@ const MAX_STRUCTURE_HEIGHT := 10.0
 const MAX_QUARANTINE_ENTRIES := 100
 const MAX_REPAIR_LOG_ENTRIES := 20
 
-## MIGRATIONS[n] upgrades a save from version n to n + 1. Pure, idempotent, never
-## edited after shipping, never deletes value-bearing data. Empty while v1 is current.
-const MIGRATIONS: Dictionary = {}
+const MAX_RESOURCE_NODES := 500
+const MAX_HARVESTS_PER_NODE := 100
+
+
+## migrations()[n] upgrades a save from version n to n + 1. Pure, idempotent, never
+## edited after shipping, never deletes value-bearing data.
+static func migrations() -> Dictionary:
+	return {
+		# v1 -> v2 (G2): resource node state. Adds an empty map; an existing
+		# "resources" value is kept as-is and checked by normalize().
+		1: func(d: Dictionary) -> Dictionary:
+			if not d.has("resources"):
+				d["resources"] = {}
+			return d,
+	}
 
 
 static func create_template() -> Dictionary:
@@ -45,6 +59,7 @@ static func create_template() -> Dictionary:
 		"schema_version": CURRENT_VERSION,
 		"inventory": [],
 		"structures": [],
+		"resources": {},
 		"created_at": 0,
 		"updated_at": 0,
 		"quarantine": [],
@@ -81,6 +96,20 @@ static func stack_problem(stack: Variant) -> String:
 	var q: Variant = stack.get("quantity")
 	if not _is_integer(q) or q < 1 or q > MAX_STACK_QUANTITY:
 		return "invalid quantity"
+	return ""
+
+
+static func resource_problem(id: Variant, e: Variant) -> String:
+	if not _valid_id(id, MAX_ITEM_ID_LENGTH):
+		return "invalid node id"
+	if typeof(e) != TYPE_DICTIONARY:
+		return "entry is not a dictionary"
+	var r: Variant = e.get("remaining")
+	if not _is_integer(r) or r < 0 or r > MAX_HARVESTS_PER_NODE:
+		return "invalid remaining"
+	var t: Variant = e.get("regrow_at")
+	if not _is_number(t) or t < 0:
+		return "invalid regrow_at"
 	return ""
 
 
@@ -132,7 +161,7 @@ static func migrate_with(data: Variant, migrations: Dictionary, target_version: 
 
 
 static func migrate(data: Variant) -> Dictionary:
-	return migrate_with(data, MIGRATIONS, CURRENT_VERSION)
+	return migrate_with(data, migrations(), CURRENT_VERSION)
 
 
 # ---------------------------------------------------------------- normalize
@@ -205,6 +234,26 @@ static func normalize(data: Variant, now: int) -> Dictionary:
 				kept_s.append(copy)
 		data["structures"] = kept_s
 
+	# resources (v2)
+	if not data.has("resources"):
+		data["resources"] = {}
+		notes.append("filled missing resources")
+	if typeof(data["resources"]) != TYPE_DICTIONARY:
+		quarantine.call("resources", data["resources"], "not a dictionary")
+		data["resources"] = {}
+	else:
+		var kept_r := {}
+		for id in data["resources"]:
+			var e: Variant = data["resources"][id]
+			var p := resource_problem(id, e)
+			if p != "":
+				quarantine.call("resources.%s" % str(id), e, p)
+			elif kept_r.size() >= MAX_RESOURCE_NODES:
+				quarantine.call("resources.%s" % str(id), e, "over node limit")
+			else:
+				kept_r[id] = {"remaining": int(e["remaining"]), "regrow_at": int(e["regrow_at"])}
+		data["resources"] = kept_r
+
 	for field in ["created_at", "updated_at"]:
 		var t: Variant = data.get(field)
 		if t == null:
@@ -256,6 +305,14 @@ static func check_invariants(data: Variant) -> String:
 		var p := structure_problem(data["structures"][i])
 		if p != "":
 			return "structures[%d]: %s" % [i, p]
+	if typeof(data.get("resources")) != TYPE_DICTIONARY:
+		return "resources is not a dictionary"
+	if data["resources"].size() > MAX_RESOURCE_NODES:
+		return "too many resource entries"
+	for id in data["resources"]:
+		var p := resource_problem(id, data["resources"][id])
+		if p != "":
+			return "resources.%s: %s" % [str(id), p]
 	if data["quarantine"].size() > MAX_QUARANTINE_ENTRIES:
 		return "quarantine over cap"
 	return ""

@@ -11,6 +11,7 @@ func _session(inventory: Array = []) -> GameSession:
 	SaveSchema.normalize(save, 1)
 	var s := GameSession.new(save)
 	s.clock = func() -> float: return t
+	s.wall_clock = func() -> int: return 1_800_000_000 + int(t)
 	s.player_position_provider = func() -> Vector3: return player_pos
 	s.register_node("oak_1", "oak_tree", Vector3(2, 0, 0))
 	s.register_station("saw_1", "sawhorse", Vector3(0, 0, 2))
@@ -117,7 +118,8 @@ func test_g08_full_pack_refuses_harvest_without_change() -> bool:
 	var before := JSON.stringify(s.save)
 	check_eq(s.handle_intent({"kind": "harvest", "node_id": "oak_1"})["reason"], "InventoryFull")
 	check_eq(JSON.stringify(s.save), before, "save unchanged:")
-	check_eq(s.nodes["oak_1"]["remaining"], 4, "node not consumed on refusal:")
+	check_eq(s.node_remaining("oak_1"), 4, "node not consumed on refusal:")
+	check(not s.save["resources"].has("oak_1"), "no resource entry written on refusal")
 	return true
 
 
@@ -252,4 +254,33 @@ func test_g16_built_walls_survive_save_and_reload() -> bool:
 	s2.player_position_provider = func() -> Vector3: return player_pos
 	s2.clock = func() -> float: return t + 10.0
 	check_eq(s2.handle_intent({"kind": "place", "type": "plank_wall", "x": 23, "z": 20, "r": 0})["reason"], "Occupied", "reloaded walls still block:")
+	return true
+
+
+
+func test_g17_tree_state_is_in_the_save_and_survives_reload() -> bool:
+	var s := _session(_axe())
+	for i in 4:
+		t += 1.0
+		check(s.handle_intent({"kind": "harvest", "node_id": "oak_1"})["ok"], "chop %d" % i)
+	var e: Dictionary = s.save["resources"]["oak_1"]
+	check_eq(e["remaining"], 0)
+	check_eq(e["regrow_at"], 1_800_000_000 + int(t) + int(ResourceConfig.NODE_TYPES["oak_tree"]["respawn_seconds"]))
+	# quit -> reload: a fresh session on the reloaded save sees a stump
+	var back: Dictionary = SaveSchema.from_json(SaveSchema.to_json(s.save))["data"]
+	SaveSchema.migrate(back)
+	check(SaveSchema.normalize(back, 1)["ok"])
+	var s2 := GameSession.new(back)
+	s2.player_position_provider = func() -> Vector3: return player_pos
+	s2.clock = func() -> float: return 0.0
+	s2.wall_clock = func() -> int: return 1_800_000_000 + int(t) + 10
+	s2.register_node("oak_1", "oak_tree", Vector3(2, 0, 0))
+	check_eq(s2.node_remaining("oak_1"), 0, "still depleted after reload:")
+	check_eq(s2.handle_intent({"kind": "harvest", "node_id": "oak_1"})["reason"], "Depleted")
+	check_eq(InventoryRules.count(s2.save["inventory"], "wood"), 8, "inventory kept:")
+	# real time passes (even while the game is closed): it regrows
+	s2.wall_clock = func() -> int: return 1_800_000_000 + int(t) + 181
+	check_eq(s2.node_remaining("oak_1"), 4)
+	check(s2.handle_intent({"kind": "harvest", "node_id": "oak_1"})["ok"], "regrown after reload")
+	check_eq(s2.save["resources"]["oak_1"]["remaining"], 3)
 	return true

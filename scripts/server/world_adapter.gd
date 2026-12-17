@@ -57,6 +57,7 @@ func register_fixture(kind: String, id: String, type_id: String, body: Node3D) -
 	match kind:
 		"node":
 			session.register_node(id, type_id, body.global_position)
+			_show_node_state(id) # a tree depleted in an earlier session loads as a stump
 		"station":
 			session.register_station(id, type_id, body.global_position)
 		"giver":
@@ -196,7 +197,7 @@ func _show_node_state(node_id: String) -> void:
 	var body: Node3D = _fixtures.get(node_id)
 	if body == null:
 		return
-	var depleted: bool = session.nodes[node_id]["remaining"] <= 0
+	var depleted: bool = session.node_remaining(node_id) <= 0
 	body.scale = Vector3(1, 0.35, 1) if depleted else Vector3.ONE
 
 

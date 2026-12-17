@@ -18,7 +18,7 @@ malformed ids -> "BadIntent". Extra fields are ignored. Ids: 1-64 chars [A-Za-z0
 
 | kind | fields | checks (in order) | on success |
 | --- | --- | --- | --- |
-| harvest | node_id | cooldown 0.9 s, node exists, not depleted (regrow), range, owns tool kind/tier | +yield to pack; node remaining -1 |
+| harvest | node_id | cooldown 0.9 s, node exists, not depleted (regrow by real time), range, owns tool kind/tier | +yield to pack and resources[node_id] = {remaining, regrow_at} in the same commit |
 | craft | station_id, recipe_id | cooldown 1 s, station, recipe, recipe fits station, range | CraftingRules.apply |
 | take_tool | giver_id | giver, range, not already owned | +1 starter axe |
 | place | type, x, z, r | type/number/rotation valid, cooldown 0.5 s, cap, edge free, range, ground fit (world query), player clear, fixture clear, overlap (world query), enclosure | -cost, +record {type,x,y,z,r,h} |
@@ -35,12 +35,19 @@ Invariants for every action:
 - Single-player: this is an architecture boundary, not security. A local player can
   edit the process or the save file.
 
+## Persisted world state (save v2)
+- `resources[node_id] = {"remaining", "regrow_at"}` (unix seconds). No entry = full node.
+- Regrowth uses real-world time (`wall_clock`), so a tree depleted before quitting is a
+  stump on reload and regrows after 180 s of real time, including time the game was closed.
+  Cooldowns use the session clock and are not saved.
+- No regrowth scheduler or world simulation: a node is checked when it is harvested or drawn.
+
 ## Collision layers
 1 ground · 2 fixtures (tree, sawhorse, rack) · 3 walls (bit value 4) · 4 player (8).
 Ground raycasts: layer 1 only. Overlap query: fixtures + walls. Player collides with 1-3.
 
 ## Scene (G2 slice)
-`scenes/main.tscn` -> `scripts/main.gd` builds the greybox in code. `WorldAdapter`
+`scenes/main.tscn` (project main scene) -> `scripts/main.gd` builds the greybox in code. `WorldAdapter`
 (trusted) owns GameSession + LocalSaveBackend, answers world queries with Jolt physics,
 rebuilds wall bodies from save records, autosaves every 30 s when dirty and on window
 close / scene exit. `PlayerController` and `Hud` are client side: input and display only.

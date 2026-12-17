@@ -22,11 +22,13 @@ signal state_changed(save: Dictionary) ## after every committed mutation (UI, au
 const MAX_ID_LENGTH := 64
 
 var save: Dictionary
-var nodes: Dictionary = {}      ## node_id -> {"type", "position": Vector3, "remaining", "respawn_at"}
+var nodes: Dictionary = {}      ## node_id -> {"type", "position": Vector3}; harvest state lives in save.resources
 var stations: Dictionary = {}   ## station_id -> {"type", "position": Vector3}
 var givers: Dictionary = {}     ## giver_id -> {"position": Vector3}
 var player_position_provider: Callable = func() -> Vector3: return Vector3.ZERO
 var clock: Callable = func() -> float: return Time.get_ticks_msec() / 1000.0
+## Real-world time (unix seconds) for state that outlives the session: tree regrowth.
+var wall_clock: Callable = func() -> int: return int(Time.get_unix_time_from_system())
 ## World queries the session trusts (physics side). Defaults describe flat empty ground.
 ## ground_provider(points: Array[Vector2]) -> {"heights": Array, "normals_y": Array}
 var ground_provider: Callable = func(points: Array[Vector2]) -> Dictionary:
@@ -55,8 +57,18 @@ func _init(loaded_save: Dictionary) -> void:
 
 func register_node(node_id: String, node_type: String, position: Vector3) -> void:
 	assert(ResourceConfig.NODE_TYPES.has(node_type), "unknown node type " + node_type)
-	nodes[node_id] = {"type": node_type, "position": position,
-		"remaining": ResourceConfig.NODE_TYPES[node_type]["harvests_per_node"], "respawn_at": 0.0}
+	nodes[node_id] = {"type": node_type, "position": position}
+
+
+## Harvests left on a node right now (regrown nodes count as full). Read-only.
+func node_remaining(node_id: String) -> int:
+	var cfg: Dictionary = ResourceConfig.NODE_TYPES[nodes[node_id]["type"]]
+	var e: Variant = save["resources"].get(node_id)
+	if e == null:
+		return cfg["harvests_per_node"]
+	if e["remaining"] <= 0 and int(wall_clock.call()) >= e["regrow_at"]:
+		return cfg["harvests_per_node"]
+	return e["remaining"]
 
 
 func register_station(station_id: String, station_type: String, position: Vector3) -> void:
@@ -98,23 +110,24 @@ func _harvest(node_id: Variant) -> Dictionary:
 		return _no("UnknownNode")
 	var node: Dictionary = nodes[node_id]
 	var cfg: Dictionary = ResourceConfig.NODE_TYPES[node["type"]]
-	if node["remaining"] <= 0:
-		if now < node["respawn_at"]:
-			return _no("Depleted")
-		node["remaining"] = cfg["harvests_per_node"] # regrown
+	var remaining := node_remaining(node_id)
+	if remaining <= 0:
+		return _no("Depleted")
 	if not _in_range(node["position"], cfg["interact_range"]):
 		return _no("TooFar")
 	if not _has_tool(cfg["required_tool_kind"], cfg["min_tool_tier"]):
 		return _no("NoTool")
+	var left := remaining - 1
+	var regrow_at: int = int(wall_clock.call()) + int(cfg["respawn_seconds"]) if left <= 0 else 0
 	var result := _commit(func(draft: Dictionary) -> Dictionary:
-		return InventoryRules.add(draft["inventory"], cfg["yield_item_id"], cfg["yield_per_harvest"]))
+		var r := InventoryRules.add(draft["inventory"], cfg["yield_item_id"], cfg["yield_per_harvest"])
+		if r["ok"]:
+			draft["resources"][node_id] = {"remaining": left, "regrow_at": regrow_at}
+		return r)
 	if not result["ok"]:
 		return _no("InventoryFull" if result["reason"] == "NoSpace" else result["reason"])
 	_last_harvest_at = now
-	node["remaining"] -= 1
-	if node["remaining"] <= 0:
-		node["respawn_at"] = now + cfg["respawn_seconds"]
-	return {"ok": true, "reason": "", "item_id": cfg["yield_item_id"], "quantity": cfg["yield_per_harvest"], "remaining": node["remaining"]}
+	return {"ok": true, "reason": "", "item_id": cfg["yield_item_id"], "quantity": cfg["yield_per_harvest"], "remaining": left}
 
 
 func _craft(station_id: Variant, recipe_id: Variant) -> Dictionary:
