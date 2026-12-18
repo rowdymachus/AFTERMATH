@@ -52,8 +52,9 @@ MovementRules M4 core (M1-M15 adapted, SL56-SL60 in the scene).
 **G3 - separate server** (design v0 drafted in Notion: "AFTERMATH · G3 Design v0:
 Separate Server Process (draft)". Owner adopted the recommendations provisionally on
 2026-12-18. G3.0 step 1 done: save split + journal + world lock (SplitSaveStore).
-Next G3.0 steps: protocol v0 module (pure validation), headless server mode, client
-connection, then the slice loop over loopback.)
+Step 2 done: protocol v0 module (pure validation, PeerGuard).
+Next G3.0 steps: headless server mode, client connection over ENet loopback, then the
+slice loop over the network with bot clients.)
 A genuinely separate headless Godot process plus a protocol. `GameSession` moves there;
 the client sends the same intents over the wire. Backend choice is made here.
 

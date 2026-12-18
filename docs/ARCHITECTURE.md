@@ -37,6 +37,17 @@ Invariants for every action:
 - Single-player: this is an architecture boundary, not security. A local player can
   edit the process or the save file.
 
+## Network protocol v0 (G3.0) - scripts/rules/protocol.gd (pure; no sockets yet)
+- One JSON object per packet with "v" (=1) and "type". JSON: safe to parse (no object
+  decoding), easy to log/fuzz. Client packets over 2 KB are dropped unread.
+- C2S: hello {name, key} · intent {seq, intent} · move {t, pos[3], on_floor} · bye.
+  S2C: welcome · result · world · inventory · correct · players · refuse.
+- PeerGuard per connection: hello first and once (wrong version before hello ->
+  disconnect), token-bucket rates (intents 10/s, moves 30/s), 20 bad/over-rate messages
+  in 10 s -> disconnect, duplicate intent seq -> the stored result is resent and the
+  intent is NOT executed again; an old seq no longer cached is dropped, never re-run.
+- The intent payload is the G2 intent; GameSession still validates it (P01-P07).
+
 ## Save files (G3.0: split + journal + lock) - SplitSaveStore
 - `world.json` (structures, resources, timestamps) and `player_<id>.json` (inventory) in
   the world directory; single-player id is `local`. Each is a valid SaveSchema document
