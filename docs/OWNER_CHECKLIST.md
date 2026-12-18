@@ -7,12 +7,12 @@ temporary local mode, not the networked server/client architecture, which is sti
 built and tested in the cloud. Do not try to run two game clients on this PC. Results go in Notion as
 "owner-verified", separate from the cloud test results.
 
-0. **Back up first.** Copy the whole Documents\aftermath folder (for example to
-   Documents\aftermath-backup-<date>) before syncing anything. If the folder has
-   changes you made yourself, tell Claude before syncing.
-1. **Get the current code.** The project folder on the PC is older than the repo.
-   Pull github.com/rowdymachus/AFTERMATH (branch main), or tell Claude the PC is on
-   and Claude copies the files into Documents\aftermath.
+0. **Back up first.** DONE 2026-12-19 by Claude: the old project files are in
+   Documents\aftermath\_backup_2026-12-19_pre_sync (with a .gdignore, so Godot ignores
+   it). The editor caches (.godot) and your saves in %APPDATA% were not touched.
+1. **Get the current code.** DONE 2026-12-19 by Claude: Documents\aftermath now matches
+   github main (ec235b7, 98 files, sizes checked). In the open editor use
+   **Project > Reload Current Project** first (answer "Reload" if asked about changed files).
 2. **Engine:** Godot > Help > About must show `4.8.stable.official.6b1d9928d`.
    (Optional: `certutil -hashfile <path to Godot_v4.8-stable_win64.exe.zip> SHA512`,
    compare with docs/WINDOWS_CHECK.md.)
@@ -42,7 +42,7 @@ built and tested in the cloud. Do not try to run two game clients on this PC. Re
      say the world is open in another game and not start.
    - End the game with Task Manager (End task) instead of closing it, then start it
      again: it must open the world normally (a dead game's lock is taken over) and the
-     pack must be as of the last save. This checks the Windows process check (tasklist).
+     pack must be as of the last save. This checks the Windows process check (PowerShell Get-Process).
 5. **Stop at the first failure** and keep the Output panel text and the save folder
    (%APPDATA%\Godot\app_userdata\AFTERMATH\saves). Don't change anything to make it pass.
    - The line under "Pack" should always say what E / X / click would do right now.
