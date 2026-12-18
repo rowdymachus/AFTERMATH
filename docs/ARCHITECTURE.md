@@ -41,6 +41,15 @@ Invariants for every action:
   stump on reload and regrows after 180 s of real time, including time the game was closed.
   Cooldowns use the session clock and are not saved.
 - No regrowth scheduler or world simulation: a node is checked when it is harvested or drawn.
+- **Clock limitation (local single-player):** regrowth uses the computer's wall clock.
+  If the system clock is moved forward, trees regrow early; moved back, they regrow late
+  (up to the stored regrow_at). No anti-cheat or time service; accepted for the slice.
+  Tests never wait in real time: they inject `wall_clock` (G17 jumps 181 s).
+- Node ids are stable and unique: `register_node` refuses duplicates, invalid ids and
+  unknown types (G19). A saved entry applies only to a registered node with that id;
+  a well-formed entry for an unknown id is kept untouched and never applied (G18),
+  like unknown top-level fields. Malformed entries are quarantined (s16, s17).
+- regrow_at must be a whole number of seconds in [0, 4102444800] (2100-01-01).
 
 ## Collision layers
 1 ground · 2 fixtures (tree, sawhorse, rack) · 3 walls (bit value 4) · 4 player (8).

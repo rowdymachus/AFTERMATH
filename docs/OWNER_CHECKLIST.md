@@ -1,0 +1,23 @@
+# Owner checklist (when the PC is on) - about 10 minutes
+
+Nothing here has been run on the owner's PC yet. Results go in Notion as
+"owner-verified", separate from the cloud test results.
+
+1. **Get the current code.** The project folder on the PC is older than the repo.
+   Pull github.com/rowdymachus/AFTERMATH (branch main), or tell Claude the PC is on
+   and Claude copies the files into Documents\aftermath.
+2. **Engine:** Godot > Help > About must show `4.8.stable.official.6b1d9928d`.
+   (Optional: `certutil -hashfile <path to Godot_v4.8-stable_win64.exe.zip> SHA512`,
+   compare with docs/WINDOWS_CHECK.md.)
+3. **Tests:** open `tests/TestRunner.tscn`, press **F6**. Expect
+   `AFTERMATH tests: 92 passed, 0 failed (7 files)` in the Output panel.
+   Copy the last lines if anything fails.
+4. **Play once:** press **F5**.
+   - Walk to the grey rack, look at it, **E** (axe).
+   - Tree: **E** four times (wait a second between). It shrinks to a stump.
+   - Brown sawhorse: **E** twice. Pack shows plank x4, wood x2.
+   - Walk to open ground, look down a few metres ahead, **B** (wall). **R** rotates.
+   - Try to jump over the wall (**Space**): you should not get over.
+   - Look at the wall, **X** (dismantle, 2 planks back).
+   - Close the window. Press **F5** again: the tree is still a stump, the pack is the same.
+5. **Report:** what worked, what felt wrong, any red errors in the Output panel.

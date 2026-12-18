@@ -55,9 +55,14 @@ func _init(loaded_save: Dictionary) -> void:
 
 # ---------------------------------------------------------------- world registration (trusted side)
 
-func register_node(node_id: String, node_type: String, position: Vector3) -> void:
-	assert(ResourceConfig.NODE_TYPES.has(node_type), "unknown node type " + node_type)
+## Node ids must be stable and unique: they key the saved resource state.
+## Returns false (and registers nothing) for a duplicate, invalid id or unknown type.
+func register_node(node_id: String, node_type: String, position: Vector3) -> bool:
+	if not _valid_id(node_id) or nodes.has(node_id) or not ResourceConfig.NODE_TYPES.has(node_type):
+		push_error("GameSession: refused node registration '%s' (%s)" % [node_id, node_type])
+		return false
 	nodes[node_id] = {"type": node_type, "position": position}
+	return true
 
 
 ## Harvests left on a node right now (regrown nodes count as full). Read-only.

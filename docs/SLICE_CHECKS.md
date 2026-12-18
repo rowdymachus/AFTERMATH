@@ -1,6 +1,6 @@
 # Slice check IDs (tests/slice_cli.gd)
 
-IDs are assigned in run order. Generated from the run of this commit; if checks are added, IDs after the insertion point shift.
+IDs are assigned in run order. Resource regrowth in the slice is not waited for in real time; regrowth timing is covered by unit test G17 with an injected clock, and depends on the local wall clock (see ARCHITECTURE.md). Generated from the run of this commit; if checks are added, IDs after the insertion point shift.
 
 ```
 PASS SL01 fresh start loads a new save

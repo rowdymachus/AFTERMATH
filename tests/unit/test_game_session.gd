@@ -231,13 +231,22 @@ func test_g15_dismantle_far_or_full_pack_is_refused() -> bool:
 	var key: String = _place(s, 23, 20, 0)["key"]
 	player_pos = Vector3(60, 0, 60)
 	t += 1.0
+	var before_far := SaveSchema.to_json(s.save)
 	check_eq(s.handle_intent({"kind": "dismantle", "key": key})["reason"], "TooFar")
+	check_eq(SaveSchema.to_json(s.save), before_far, "far refusal: complete save bytes unchanged:")
 	player_pos = Vector3(20, 0, 20)
 	for i in ItemConfig.MAX_SLOTS - s.save["inventory"].size():
 		s.save["inventory"].append({"item_id": "wood", "quantity": 50})
+	s.dirty = false
 	t += 1.0
+	var before := SaveSchema.to_json(s.save)       # complete serialized save, immediately before
+	var inv_before := JSON.stringify(s.save["inventory"])
 	check_eq(s.handle_intent({"kind": "dismantle", "key": key})["reason"], "InventoryFull")
 	check_eq(s.save["structures"].size(), 1, "wall still there:")
+	check_eq(s._find_structure(key), 0, "same wall, same key:")
+	check_eq(JSON.stringify(s.save["inventory"]), inv_before, "inventory unchanged:")
+	check_eq(SaveSchema.to_json(s.save), before, "full-pack refusal: complete save bytes unchanged:")
+	check(not s.dirty, "nothing marked for saving")
 	return true
 
 
@@ -283,4 +292,34 @@ func test_g17_tree_state_is_in_the_save_and_survives_reload() -> bool:
 	check_eq(s2.node_remaining("oak_1"), 4)
 	check(s2.handle_intent({"kind": "harvest", "node_id": "oak_1"})["ok"], "regrown after reload")
 	check_eq(s2.save["resources"]["oak_1"]["remaining"], 3)
+	return true
+
+
+
+func test_g18_resource_entries_apply_only_to_registered_nodes() -> bool:
+	var save := SaveSchema.create_template()
+	save["resources"] = {
+		"oak_1": {"remaining": 1, "regrow_at": 0},
+		"removed_tree": {"remaining": 0, "regrow_at": 1_900_000_000}, # no such node in the scene
+	}
+	SaveSchema.normalize(save, 1)
+	var s := GameSession.new(save)
+	s.wall_clock = func() -> int: return 1_800_000_000
+	s.player_position_provider = func() -> Vector3: return Vector3.ZERO
+	s.register_node("oak_1", "oak_tree", Vector3(2, 0, 0))
+	s.register_node("oak_2", "oak_tree", Vector3(-2, 0, 0))
+	check_eq(s.node_remaining("oak_1"), 1, "known node uses its entry:")
+	check_eq(s.node_remaining("oak_2"), 4, "known node without entry is full:")
+	check_eq(s.handle_intent({"kind": "harvest", "node_id": "removed_tree"})["reason"], "UnknownNode", "unknown entry never applied:")
+	check(s.save["resources"].has("removed_tree"), "unknown but well-formed entry kept untouched (forward compatible)")
+	return true
+
+
+func test_g19_duplicate_node_registration_is_refused() -> bool:
+	var s := _session()
+	check(not s.register_node("oak_1", "oak_tree", Vector3(50, 0, 50)), "second oak_1 refused")
+	check_eq(s.nodes["oak_1"]["position"], Vector3(2, 0, 0), "first registration kept:")
+	check(not s.register_node("", "oak_tree", Vector3.ZERO), "empty id refused")
+	check(not s.register_node("bad id!", "oak_tree", Vector3.ZERO), "invalid id refused")
+	check(not s.register_node("x", "no_such_type", Vector3.ZERO), "unknown type refused")
 	return true

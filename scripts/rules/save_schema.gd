@@ -39,6 +39,8 @@ const MAX_REPAIR_LOG_ENTRIES := 20
 
 const MAX_RESOURCE_NODES := 500
 const MAX_HARVESTS_PER_NODE := 100
+## regrow_at upper bound: 2100-01-01 UTC. Anything later is treated as corrupt.
+const MAX_REGROW_AT := 4_102_444_800
 
 
 ## migrations()[n] upgrades a save from version n to n + 1. Pure, idempotent, never
@@ -108,7 +110,7 @@ static func resource_problem(id: Variant, e: Variant) -> String:
 	if not _is_integer(r) or r < 0 or r > MAX_HARVESTS_PER_NODE:
 		return "invalid remaining"
 	var t: Variant = e.get("regrow_at")
-	if not _is_number(t) or t < 0:
+	if not _is_integer(t) or t < 0 or t > MAX_REGROW_AT:
 		return "invalid regrow_at"
 	return ""
 

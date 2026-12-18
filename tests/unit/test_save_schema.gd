@@ -244,3 +244,39 @@ func test_s16_resource_entries_validated_and_round_trip() -> bool:
 	check_eq(back["resources"]["oak_1"]["regrow_at"], 1_800_000_180)
 	check_eq(SaveSchema.check_invariants(back), "")
 	return true
+
+
+
+func test_s17_resource_id_and_value_edges() -> bool:
+	var d := {"schema_version": 2, "resources": {
+		"": {"remaining": 1, "regrow_at": 0},                     # empty id
+		"x".repeat(65): {"remaining": 1, "regrow_at": 0},         # too long
+		"r_frac": {"remaining": 1.5, "regrow_at": 0},
+		"r_str": {"remaining": "2", "regrow_at": 0},
+		"r_big": {"remaining": 101, "regrow_at": 0},
+		"t_neg": {"remaining": 0, "regrow_at": -5},
+		"t_inf": {"remaining": 0, "regrow_at": INF},
+		"t_nan": {"remaining": 0, "regrow_at": NAN},
+		"t_frac": {"remaining": 0, "regrow_at": 1.5},
+		"t_far": {"remaining": 0, "regrow_at": SaveSchema.MAX_REGROW_AT + 1},
+		"t_str": {"remaining": 0, "regrow_at": "soon"},
+		"ok_edge": {"remaining": 100, "regrow_at": SaveSchema.MAX_REGROW_AT},
+	}}
+	check(SaveSchema.normalize(d, NOW)["ok"])
+	check_eq(d["resources"].keys(), ["ok_edge"], "only the in-range boundary entry kept:")
+	check_eq(d["quarantine"].size(), 11, "every bad entry quarantined with its value:")
+	check_eq(SaveSchema.check_invariants(d), "")
+	return true
+
+
+func test_s18_duplicate_ids_cannot_exist_in_the_save() -> bool:
+	# resources is a JSON object: one value per key. A hand-edited file with a
+	# duplicate key parses to a single entry (Godot's parser keeps the last one),
+	# so two states for one node can never both load.
+	var parsed := SaveSchema.from_json("{\"schema_version\": 2, \"resources\": {\"oak_1\": {\"remaining\": 3, \"regrow_at\": 0}, \"oak_1\": {\"remaining\": 1, \"regrow_at\": 0}}}")
+	check(parsed["ok"], parsed["reason"])
+	var d: Dictionary = parsed["data"]
+	check_eq(d["resources"].size(), 1)
+	check(SaveSchema.normalize(d, NOW)["ok"])
+	check_eq(int(d["resources"]["oak_1"]["remaining"]), 1, "last duplicate wins:")
+	return true
