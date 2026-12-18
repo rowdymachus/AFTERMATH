@@ -3,6 +3,9 @@
 Nothing here has been run on the owner's PC yet. Results go in Notion as
 "owner-verified", separate from the cloud test results.
 
+0. **Back up first.** Copy the whole Documents\aftermath folder (for example to
+   Documents\aftermath-backup-<date>) before syncing anything. If the folder has
+   changes you made yourself, tell Claude before syncing.
 1. **Get the current code.** The project folder on the PC is older than the repo.
    Pull github.com/rowdymachus/AFTERMATH (branch main), or tell Claude the PC is on
    and Claude copies the files into Documents\aftermath.
@@ -10,7 +13,7 @@ Nothing here has been run on the owner's PC yet. Results go in Notion as
    (Optional: `certutil -hashfile <path to Godot_v4.8-stable_win64.exe.zip> SHA512`,
    compare with docs/WINDOWS_CHECK.md.)
 3. **Tests:** open `tests/TestRunner.tscn`, press **F6**. Expect
-   `AFTERMATH tests: 92 passed, 0 failed (7 files)` in the Output panel.
+   `AFTERMATH tests: 93 passed, 0 failed (7 files)` in the Output panel.
    Copy the last lines if anything fails.
 4. **Play once:** press **F5**.
    - Walk to the grey rack, look at it, **E** (axe).
@@ -20,4 +23,8 @@ Nothing here has been run on the owner's PC yet. Results go in Notion as
    - Try to jump over the wall (**Space**): you should not get over.
    - Look at the wall, **X** (dismantle, 2 planks back).
    - Close the window. Press **F5** again: the tree is still a stump, the pack is the same.
-5. **Report:** what worked, what felt wrong, any red errors in the Output panel.
+   - Wait about 3 minutes: the stump grows back into a full tree on its own.
+   - Try to build a wall where you first appeared: it is refused (spawn point kept clear).
+5. **Stop at the first failure** and keep the Output panel text and the save folder
+   (%APPDATA%\Godot\app_userdata\AFTERMATH\saves). Don't change anything to make it pass.
+6. **Report:** what worked, what felt wrong, any red errors in the Output panel.

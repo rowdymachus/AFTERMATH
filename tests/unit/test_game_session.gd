@@ -323,3 +323,14 @@ func test_g19_duplicate_node_registration_is_refused() -> bool:
 	check(not s.register_node("bad id!", "oak_tree", Vector3.ZERO), "invalid id refused")
 	check(not s.register_node("x", "no_such_type", Vector3.ZERO), "unknown type refused")
 	return true
+
+
+
+func test_g20_spawn_point_is_kept_clear() -> bool:
+	# Roblox StructureConfig: KeepClearOfFixtures covers "resource nodes, workstations,
+	# tool racks, spawns". The Godot port missed spawns (audit of 1af1c7c).
+	var s := _builder()
+	s.register_spawn(Vector3(24, 0, 20))
+	check_eq(_place(s, 24.4, 22, 0)["reason"], "TooCloseToFixture", "2 m from the spawn:")
+	check(_place(s, 17, 20, 0)["ok"], "a wall well away from the spawn is still fine")
+	return true

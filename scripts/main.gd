@@ -30,6 +30,7 @@ func _ready() -> void:
 	if not started:
 		player.set_physics_process(false)
 		return
+	world.register_spawn(SPAWN)
 	world.register_fixture("node", "oak_1", "oak_tree", _fixture("oak_1", "node_id", TREE_POS, Vector3(0.8, 4, 0.8), Color8(70, 110, 50)))
 	world.register_fixture("station", "saw_1", "sawhorse", _fixture("saw_1", "station_id", SAW_POS, Vector3(1.6, 0.9, 0.6), Color8(150, 110, 70)))
 	world.register_fixture("giver", "rack_1", "", _fixture("rack_1", "giver_id", RACK_POS, Vector3(1.2, 1.6, 0.4), Color8(90, 90, 100)))

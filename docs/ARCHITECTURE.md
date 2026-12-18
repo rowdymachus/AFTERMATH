@@ -21,7 +21,7 @@ malformed ids -> "BadIntent". Extra fields are ignored. Ids: 1-64 chars [A-Za-z0
 | harvest | node_id | cooldown 0.9 s, node exists, not depleted (regrow by real time), range, owns tool kind/tier | +yield to pack and resources[node_id] = {remaining, regrow_at} in the same commit |
 | craft | station_id, recipe_id | cooldown 1 s, station, recipe, recipe fits station, range | CraftingRules.apply |
 | take_tool | giver_id | giver, range, not already owned | +1 starter axe |
-| place | type, x, z, r | type/number/rotation valid, cooldown 0.5 s, cap, edge free, range, ground fit (world query), player clear, fixture clear, overlap (world query), enclosure | -cost, +record {type,x,y,z,r,h} |
+| place | type, x, z, r | type/number/rotation valid, cooldown 0.5 s, cap, edge free, range, ground fit (world query), player clear, fixture clear (nodes, stations, givers, spawn points), overlap (world query), enclosure | -cost, +record {type,x,y,z,r,h} |
 | dismantle | key | key string, cooldown, record exists, range | -record, +refund |
 
 Invariants for every action:
@@ -45,6 +45,8 @@ Invariants for every action:
   If the system clock is moved forward, trees regrow early; moved back, they regrow late
   (up to the stored regrow_at). No anti-cheat or time service; accepted for the slice.
   Tests never wait in real time: they inject `wall_clock` (G17 jumps 181 s).
+- Stump visuals are refreshed from the session every NODE_REFRESH_SECONDS (1 s), so a
+  tree regrows on screen without being chopped (SL54-SL55).
 - Node ids are stable and unique: `register_node` refuses duplicates, invalid ids and
   unknown types (G19). A saved entry applies only to a registered node with that id;
   a well-formed entry for an unknown id is kept untouched and never applied (G18),

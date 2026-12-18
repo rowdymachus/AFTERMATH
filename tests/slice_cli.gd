@@ -284,6 +284,31 @@ func _run() -> void:
 	await _frames(2)
 	check(FileAccess.get_file_as_string(SAVE_DIR.path_join("save.json")) == "{broken", "broken save not overwritten on exit")
 
+	# --- added after the audit of 1af1c7c (IDs SL53+; SL01-SL52 unchanged) ---
+	_clean_dir()
+	# spawn point keep-clear: a wall over the spawn would trap the player on the next load
+	var m6: Node = await _load_main()
+	m6.player.global_position = Vector3(0, 0, -6)
+	await _frames(2)
+	var over_spawn: Dictionary = m6.world.request({"kind": "place", "type": "plank_wall", "x": 0.3, "z": -2.0, "r": 0})
+	check(over_spawn["reason"] == "TooCloseToFixture", "wall over the spawn point refused (got %s)" % over_spawn["reason"])
+	m6.queue_free()
+	await _frames(2)
+
+	# a depleted tree visibly regrows once its time has passed, without being chopped
+	var now := int(Time.get_unix_time_from_system())
+	var s7 := SaveSchema.create_template()
+	SaveSchema.normalize(s7, now)
+	s7["resources"]["oak_1"] = {"remaining": 0, "regrow_at": now + 100}
+	LocalSaveBackend.new(SAVE_DIR).save(s7)
+	var m7: Node = await _load_main()
+	check(m7.get_node("oak_1").scale.y < 0.5, "depleted tree loads as a stump")
+	m7.world.session.wall_clock = func() -> int: return now + 101 # time passes (injected clock)
+	await create_timer(WorldAdapter.NODE_REFRESH_SECONDS + 1.5).timeout
+	check(is_equal_approx(m7.get_node("oak_1").scale.y, 1.0), "stump shows as a full tree after regrowth without a chop")
+	m7.queue_free()
+	await _frames(2)
+
 	_clean_dir()
 	_finished = true
 	print("AFTERMATH slice: %d passed, %d failed" % [passes, failures.size()])

@@ -25,6 +25,7 @@ var save: Dictionary
 var nodes: Dictionary = {}      ## node_id -> {"type", "position": Vector3}; harvest state lives in save.resources
 var stations: Dictionary = {}   ## station_id -> {"type", "position": Vector3}
 var givers: Dictionary = {}     ## giver_id -> {"position": Vector3}
+var spawns: Array[Vector3] = [] ## player spawn points (kept clear of structures)
 var player_position_provider: Callable = func() -> Vector3: return Vector3.ZERO
 var clock: Callable = func() -> float: return Time.get_ticks_msec() / 1000.0
 ## Real-world time (unix seconds) for state that outlives the session: tree regrowth.
@@ -83,6 +84,13 @@ func register_station(station_id: String, station_type: String, position: Vector
 
 func register_giver(giver_id: String, position: Vector3) -> void:
 	givers[giver_id] = {"position": position}
+
+
+## Spawn points count as fixtures for the keep-clear rule (Roblox StructureConfig:
+## "resource nodes, workstations, tool racks, spawns"), so no wall can be built where
+## the player appears on the next load.
+func register_spawn(position: Vector3) -> void:
+	spawns.append(position)
 
 
 # ---------------------------------------------------------------- intents
@@ -210,6 +218,9 @@ func _place(type_id: Variant, x: Variant, z: Variant, rot_in: Variant) -> Dictio
 		for id in group:
 			if StructureGeometry.box_contains_xz(fixture_box, group[id]["position"]):
 				return _no("TooCloseToFixture")
+	for sp in spawns:
+		if StructureGeometry.box_contains_xz(fixture_box, sp):
+			return _no("TooCloseToFixture")
 	if overlap_provider.call(StructureGeometry.overlap_box(type_id, c.x, base_y, c.y, rot, h)) != false: # anything but a clear "false" blocks
 		return _no("Blocked")
 	if EnclosureRules.would_enclose(_wall_set(), key, [Vector2(player.x, player.z)]):

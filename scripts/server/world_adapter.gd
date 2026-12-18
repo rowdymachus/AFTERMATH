@@ -18,6 +18,9 @@ const LAYER_FIXTURE := 2
 const LAYER_WALL := 4
 const LAYER_PLAYER := 8
 const AUTOSAVE_SECONDS := 30.0
+## How often resource-node visuals are re-read from the session (regrowth happens by
+## real time, not by an event, so the stump is refreshed on this interval).
+const NODE_REFRESH_SECONDS := 1.0
 const RAY_TOP := 60.0
 const RAY_BOTTOM := -60.0
 
@@ -28,6 +31,7 @@ var load_error := ""
 var _walls: Dictionary = {}     ## edge key -> StaticBody3D
 var _fixtures: Dictionary = {}  ## fixture id -> Node3D (for visual state)
 var _autosave_left := AUTOSAVE_SECONDS
+var _node_refresh_left := NODE_REFRESH_SECONDS
 
 
 ## Loads the save. Returns false if no usable save could be loaded: the caller must
@@ -64,6 +68,10 @@ func register_fixture(kind: String, id: String, type_id: String, body: Node3D) -
 			session.register_giver(id, body.global_position)
 
 
+func register_spawn(position: Vector3) -> void:
+	session.register_spawn(position)
+
+
 ## The only door from the client side into game state.
 func request(intent: Dictionary) -> Dictionary:
 	if session == null:
@@ -91,6 +99,11 @@ func save_now() -> Dictionary:
 func _process(delta: float) -> void:
 	if session == null:
 		return
+	_node_refresh_left -= delta
+	if _node_refresh_left <= 0.0:
+		_node_refresh_left = NODE_REFRESH_SECONDS
+		for node_id in session.nodes:
+			_show_node_state(node_id)
 	_autosave_left -= delta
 	if _autosave_left <= 0.0:
 		_autosave_left = AUTOSAVE_SECONDS

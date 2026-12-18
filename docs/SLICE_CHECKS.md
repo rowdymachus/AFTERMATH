@@ -1,6 +1,6 @@
 # Slice check IDs (tests/slice_cli.gd)
 
-IDs are assigned in run order. Resource regrowth in the slice is not waited for in real time; regrowth timing is covered by unit test G17 with an injected clock, and depends on the local wall clock (see ARCHITECTURE.md). Generated from the run of this commit; if checks are added, IDs after the insertion point shift.
+IDs are assigned in run order. SL01-SL52 are unchanged since fc974d2; SL53-SL55 were added after the audit of 1af1c7c. Resource regrowth in the slice uses an injected wall clock, never a real wait (see ARCHITECTURE.md).
 
 ```
 PASS SL01 fresh start loads a new save
@@ -55,4 +55,7 @@ PASS SL49 physics ray hits the rebuilt wall
 PASS SL50 reloaded wall still occupies its edge
 PASS SL51 unusable saves: game does not start
 PASS SL52 broken save not overwritten on exit
+PASS SL53 wall over the spawn point refused (got TooCloseToFixture)
+PASS SL54 depleted tree loads as a stump
+PASS SL55 stump shows as a full tree after regrowth without a chop
 ```
