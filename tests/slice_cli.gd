@@ -10,7 +10,7 @@ var failures: Array[String] = []
 var passes := 0
 
 
-const WATCHDOG_SECONDS := 150.0
+const WATCHDOG_SECONDS := 240.0
 var _finished := false
 
 
@@ -61,12 +61,17 @@ func _load_main() -> Node:
 	return main
 
 
+## The game's own teleport (spawn-style), then wait out the movement grace so actions
+## are allowed again. A raw position change would be judged as impossible movement.
+func _tp(main: Node, at: Vector3) -> void:
+	main.world.teleport_player(at)
+	await create_timer(MovementRules.CONFIG["spawn_grace_seconds"] + 0.25).timeout
+
+
 ## Stand at `at`, look at `target` (camera ray), wait for physics to settle.
 func _stand(main: Node, at: Vector3, target: Vector3) -> void:
 	var p: PlayerController = main.player
-	p.global_position = at
-	p.velocity = Vector3.ZERO
-	await _frames(2)
+	await _tp(main, at)
 	var flat := Vector3(target.x, p.global_position.y, target.z)
 	if flat.distance_to(p.global_position) > 0.01:
 		p.look_at(flat, Vector3.UP)
@@ -130,11 +135,9 @@ func _run() -> void:
 	check(world.request({"kind": "place", "type": "plank_wall", "x": 6.2, "z": 1.0, "r": 0})["reason"] in ["TooFar", "TooCloseToFixture"], "next to the tree refused")
 	var far := world.request({"kind": "place", "type": "plank_wall", "x": 30, "z": 30, "r": 0})
 	check(far["reason"] == "TooFar", "far place refused")
-	p.global_position = Vector3(0, 0, -8)
-	await _frames(2)
+	await _tp(main, Vector3(0, 0, -8))
 	# real physics: past the map edge there is no ground (ground ends at z = -40)
-	p.global_position = Vector3(0, 0, -38.5)
-	await _frames(3)
+	await _tp(main, Vector3(0, 0, -38.5))
 	var off_map := world.request({"kind": "place", "type": "plank_wall", "x": 0.4, "z": -42, "r": 0})
 	check(off_map["reason"] == "NoGround", "past the map edge: NoGround (got %s)" % off_map["reason"])
 	# real physics: a 40 degree ramp on the ground layer is too steep
@@ -148,13 +151,11 @@ func _run() -> void:
 	ramp.position = Vector3(10, 0.5, -20)
 	ramp.rotation_degrees = Vector3(40, 0, 0)
 	main.add_child(ramp)
-	p.global_position = Vector3(10, 0, -15.5)
-	await _frames(3)
+	await _tp(main, Vector3(10, 0, -15.5))
 	var steep := world.request({"kind": "place", "type": "plank_wall", "x": 10.4, "z": -20, "r": 0})
 	check(steep["reason"] == "TooSteep", "40 degree ramp: TooSteep (got %s)" % steep["reason"])
 	ramp.queue_free()
-	p.global_position = Vector3(0, 0, -8)
-	await _frames(3)
+	await _tp(main, Vector3(0, 0, -8))
 	check(world.request({"kind": "place", "type": "plank_wall", "x": "0", "z": 0, "r": 0})["reason"] == "BadPosition", "malformed place refused")
 	check(world.request({"kind": "fly"})["reason"] == "BadIntent", "malformed intent refused")
 	check(JSON.stringify(world.session.save) == save_before, "refusals left the save byte-identical")
@@ -162,9 +163,8 @@ func _run() -> void:
 	# 5. jump test: the wall is taller than the jump
 	var wall: StaticBody3D = world._walls[key]
 	var wall_z: float = wall.global_position.z
-	p.global_position = Vector3(wall.global_position.x, 0, wall_z + 1.2)
+	await _tp(main, Vector3(wall.global_position.x, 0, wall_z + 1.2))
 	p.rotation = Vector3.ZERO
-	await _frames(3)
 	var peak := 0.0
 	for i in 90:
 		if i % 20 == 0:
@@ -207,8 +207,7 @@ func _run() -> void:
 	# keep-clear checks against every fixture type, with the real fixture bodies
 	for fx in [["tree", Vector3(6, 0, -4), Vector3(6.5, 0, -2)], ["sawhorse", Vector3(0, 0, 2), Vector3(0.5, 0, 4)],
 			["rack", Vector3(-6, 0, -4), Vector3(-5.5, 0, -2)]]:
-		main2.player.global_position = fx[1]
-		await _frames(2)
+		await _tp(main2, fx[1])
 		var r: Dictionary = w2.request({"kind": "place", "type": "plank_wall", "x": fx[2].x, "z": fx[2].z, "r": 0})
 		check(r["reason"] == "TooCloseToFixture", "keep clear of the %s (got %s)" % [fx[0], r["reason"]])
 	main2.queue_free()
@@ -288,8 +287,7 @@ func _run() -> void:
 	_clean_dir()
 	# spawn point keep-clear: a wall over the spawn would trap the player on the next load
 	var m6: Node = await _load_main()
-	m6.player.global_position = Vector3(0, 0, -6)
-	await _frames(2)
+	await _tp(m6, Vector3(0, 0, -6))
 	var over_spawn: Dictionary = m6.world.request({"kind": "place", "type": "plank_wall", "x": 0.3, "z": -2.0, "r": 0})
 	check(over_spawn["reason"] == "TooCloseToFixture", "wall over the spawn point refused (got %s)" % over_spawn["reason"])
 	m6.queue_free()
@@ -307,6 +305,35 @@ func _run() -> void:
 	await create_timer(WorldAdapter.NODE_REFRESH_SECONDS + 1.5).timeout
 	check(is_equal_approx(m7.get_node("oak_1").scale.y, 1.0), "stump shows as a full tree after regrowth without a chop")
 	m7.queue_free()
+	await _frames(2)
+
+	# movement sanity in the real engine (MovementRules fed by WorldAdapter at 10 Hz)
+	_clean_dir()
+	var m8: Node = await _load_main()
+	var w8: WorldAdapter = m8.world
+	var p8: PlayerController = m8.player
+	await _tp(m8, Vector3(-10, 0, -10))
+	w8.movement_counts.clear()
+	for i in 240: # 4 s of walking with jumps, through real physics
+		p8.velocity.x = PlayerController.SPEED
+		if i % 40 == 0:
+			p8.jump()
+		await physics_frame
+	check(w8.movement_counts.get("Violation", 0) == 0 and w8.movement_counts.get("Suspect", 0) == 0,
+		"walking and jumping: no Suspect/Violation (%s)" % str(w8.movement_counts))
+	# a cheat-style move: set the position directly, 15 m in one step
+	await _tp(m8, Vector3(-4.2, 0, 0))
+	var before := p8.global_position
+	w8.movement_counts.clear()
+	p8.global_position = before + Vector3(0, 0, 15)
+	await create_timer(0.35).timeout
+	check(w8.movement_counts.get("Violation", 0) >= 1, "15 m jump in one sample: Violation (%s)" % str(w8.movement_counts))
+	check(p8.global_position.distance_to(before) < 1.0, "player moved back (now %s)" % str(p8.global_position))
+	var refused := w8.request({"kind": "take_tool", "giver_id": "rack_1"})
+	check(refused["reason"] == "RecentViolation", "action right after it refused (got %s)" % refused["reason"])
+	await create_timer(MovementRules.CONFIG["violation_lock_seconds"] + 0.3).timeout
+	check(w8.request({"kind": "take_tool", "giver_id": "rack_1"})["ok"], "after the lock the action works again")
+	m8.queue_free()
 	await _frames(2)
 
 	_clean_dir()

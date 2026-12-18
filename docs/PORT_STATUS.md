@@ -8,18 +8,18 @@ Roblox model tests at freeze: 168 (all passing in Studio, DEV v44).
 | CraftingRulesTests | 9 | 9 | 0 | 0 | 0 | test_crafting_rules.gd |
 | ProfileSchemaTests | 21 | 0 | 12 (T01-05, T09-14, T20) | 0 | 9 (T06 currency, T07 stats, T08 owner, T15 position, T16 snapshot, T17-19/T21 ledger) | test_save_schema.gd |
 | StructureRulesTests | 27 | 0 | 13 (S1-S6, E0-E6 in metres; integer edge keys) | 0 | 14 (W1-W8, L1-L6: world-state leases, spec only until G3) | test_structure_rules.gd |
-| MovementRulesTests | 15 | 0 | 0 | 0 | 15 (re-derived for Godot physics in G2) | - |
+| MovementRulesTests | 15 | 0 | 15 (M1-M15 in metres with the Godot character values) | 0 | 0 | test_movement_rules.gd |
 | PathRulesTests | 16 | 0 | 0 | 0 | 16 (same) | - |
 | AirRulesTests | 25 | 0 | 0 | 0 | 25 (same) | - |
 | BuildLedgerTests | 31 | 0 | 0 | 0 | 31 (spec only until G3) | - |
 | RegionLaneTests | 8 | 0 | 0 | 0 | 8 (spec only until G3) | - |
 | WorldStateServiceTests | 4 | 0 | 0 | 0 | 4 (spec only until G3) | - |
-| **Total** | **168** | **20** | **26** | **0** | **122** | |
+| **Total** | **168** | **20** | **41** | **0** | **107** | |
 
 New Godot-only tests: JSON float round trip (1), SaveSchema structures/garbage/JSON (S02, S06, S13),
 GameSession (16, incl. place/dismantle/enclosure/reload), LocalSaveBackend on the real filesystem (9).
 
-Current run: 93 unit tests passed, 0 failed, 7 files; G2 slice scene test 55 passed, 0 failed (IDs in SLICE_CHECKS.md) - headless Godot 4.8 in the cloud workspace.
+Current run: 108 unit tests passed, 0 failed, 8 files; G2 slice scene test 60 passed, 0 failed (IDs in SLICE_CHECKS.md) - headless Godot 4.8 in the cloud workspace.
 Planted-bug checks (throwaway copies, not committed): inventory all-or-nothing removed,
 crafting tool rule off, schema quarantine skipped, coordinate cap removed, session range
 check removed, crash inside a test, enclosure check removed from the session, enclosure window off by one, overlap end inset removed - each was caught. One planted bug (partial commit in
@@ -55,5 +55,6 @@ all-or-nothing; G08 still checks that a refusal leaves the save byte-identical.
 | E0-E6 | adapted | test_structure_rules.gd test_e0..test_e6 (metres) |
 | W1-W8 | deferred | WorldStateRules leases/ops: G3 spec |
 | L1-L6 | deferred | LeaseClient: G3 spec |
-| Movement (15), Path (16), Air (25) | deferred | re-derived for Godot physics; slice covers jump height only |
+| M1-M15 (Movement) | adapted | test_movement_rules.gd test_m01..test_m15 (metres; walk 4.5 m/s, g 9.8, jump ~1.03 m) |
+| Path (16), Air (25) | deferred | noclip / hover detection: G3 spec (not in the G2 plan scope) |
 | BuildLedger (31), RegionLane (8), WorldStateService (4) | deferred | G3 spec |

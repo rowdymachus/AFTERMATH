@@ -43,6 +43,11 @@ var ground_provider: Callable = func(points: Array[Vector2]) -> Dictionary:
 ## (terrain props, the player's own walls are checked by edge key instead).
 var overlap_provider: Callable = func(_box: Dictionary) -> bool: return false
 
+## Movement sanity (MovementRules). Empty = checking off (pure unit tests without a
+## world). The world adapter starts it and feeds observed samples.
+var movement: Dictionary = {}
+var movement_config: Dictionary = MovementRules.CONFIG
+
 var _last_harvest_at := -INF
 var _last_craft_at := -INF
 var _last_build_at := -INF
@@ -95,10 +100,44 @@ func register_spawn(position: Vector3) -> void:
 
 # ---------------------------------------------------------------- intents
 
+# ---------------------------------------------------------------- movement (trusted side feeds it)
+
+func start_movement(position: Vector3) -> void:
+	movement = MovementRules.new_state(position, clock.call(), movement_config)
+
+
+## Deliberate move by the game itself (spawn, respawn): new baseline + grace.
+func reset_movement(position: Vector3) -> void:
+	if movement.is_empty():
+		start_movement(position)
+	else:
+		MovementRules.reset(movement, position, clock.call(), movement_config["spawn_grace_seconds"])
+
+
+## One observed sample. Returns MovementRules.step's {"verdict", "info"}.
+func observe_movement(sample: Dictionary) -> Dictionary:
+	if movement.is_empty():
+		return {"verdict": "Inactive", "info": {}}
+	return MovementRules.step(movement, sample, movement_config)
+
+
+func _movement_ok() -> Dictionary:
+	if movement.is_empty():
+		return {"ok": true, "reason": ""}
+	return MovementRules.is_plausible(movement, clock.call(), movement_config)
+
+
 ## The single entry point for client requests. Returns {"ok", "reason", ...}.
 func handle_intent(intent: Variant) -> Dictionary:
 	if typeof(intent) != TYPE_DICTIONARY or typeof(intent.get("kind")) != TYPE_STRING:
 		return _no("BadIntent")
+	if not intent["kind"] in ["harvest", "craft", "take_tool", "place", "dismantle"]:
+		return _no("BadIntent")
+	# Actions need a believable position (MovementRules): refused right after an
+	# impossible move, during spawn grace, or when samples are stale.
+	var moved := _movement_ok()
+	if not moved["ok"]:
+		return _no(moved["reason"])
 	match intent["kind"]:
 		"harvest":
 			return _harvest(intent.get("node_id"))

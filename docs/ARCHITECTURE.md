@@ -14,7 +14,8 @@
 
 ## Intent contract (GameSession.handle_intent)
 Every intent is a Dictionary with a string "kind". Unknown kinds, wrong types or
-malformed ids -> "BadIntent". Extra fields are ignored. Ids: 1-64 chars [A-Za-z0-9_:].
+malformed ids -> "BadIntent". Extra fields are ignored. Then the movement check
+(see below) runs before any action-specific check. Ids: 1-64 chars [A-Za-z0-9_:].
 
 | kind | fields | checks (in order) | on success |
 | --- | --- | --- | --- |
@@ -57,6 +58,21 @@ Invariants for every action:
   parser keeps the LAST duplicate (pinned by s18). Duplicates are therefore collapsed,
   not detected or rejected. Accepted limitation; only a hand-edited file can have them.
 - regrow_at must be a whole number of seconds in [0, 4102444800] (2100-01-01).
+
+## Movement sanity (MovementRules, M4 core)
+- WorldAdapter samples the player at 10 Hz (position, on-floor, walk speed, jump
+  height, gravity) and feeds GameSession.observe_movement(). Pure rules in
+  scripts/rules/movement_rules.gd; values in metres (converted from studs).
+- Horizontal and upward distance budgets plus a free-fall bound. Over budget by up to
+  2.25 m = Suspect (score), more = Violation: actions refused for 3 s, the character is
+  put back to a trusted position from before the move (if 2.8 m+ away). 3 Violations in
+  30 s = Flagged (actions refused 15 s). Nothing else happens; no kicks, no saves touched.
+- Every action intent first checks MovementRules.is_plausible: refused during the 1.5 s
+  grace after start/teleport, on stale samples, after a hitch (one clean sample needed),
+  after a Violation or while Flagged.
+- Deliberate moves by the game use WorldAdapter.teleport_player() (new baseline + grace).
+- Not ported: noclip/path (M5) and hover/flight (M6) - G3 specs.
+- Single-player: architecture for the G3 server process, not anti-cheat.
 
 ## Collision layers
 1 ground · 2 fixtures (tree, sawhorse, rack) · 3 walls (bit value 4) · 4 player (8).

@@ -46,7 +46,8 @@ G1 acceptance:
 **G2 - first playable slice** (fixed scope)
 gather -> craft -> place / dismantle one plank wall -> save -> quit -> reload.
 No combat, territory, multiplayer or backend. Movement validation is re-derived for
-Godot physics (correction 6), small scope: speed/teleport sanity only.
+Godot physics (correction 6), small scope: speed/teleport sanity only. Done:
+MovementRules M4 core (M1-M15 adapted, SL56-SL60 in the scene).
 
 **G3 - separate server**
 A genuinely separate headless Godot process plus a protocol. `GameSession` moves there;

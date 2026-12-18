@@ -21,6 +21,8 @@ const AUTOSAVE_SECONDS := 30.0
 ## How often resource-node visuals are re-read from the session (regrowth happens by
 ## real time, not by an event, so the stump is refreshed on this interval).
 const NODE_REFRESH_SECONDS := 1.0
+## Movement samples are taken at this interval (MovementRules was tuned for 10 Hz).
+const MOVEMENT_SAMPLE_SECONDS := 0.1
 const RAY_TOP := 60.0
 const RAY_BOTTOM := -60.0
 
@@ -32,6 +34,10 @@ var _walls: Dictionary = {}     ## edge key -> StaticBody3D
 var _fixtures: Dictionary = {}  ## fixture id -> Node3D (for visual state)
 var _autosave_left := AUTOSAVE_SECONDS
 var _node_refresh_left := NODE_REFRESH_SECONDS
+var _sample_left := MOVEMENT_SAMPLE_SECONDS
+## Counts of movement verdicts since start (read by tests and the log).
+var movement_counts: Dictionary = {}
+signal movement_corrected(from: Vector3, to: Vector3)
 
 
 ## Loads the save. Returns false if no usable save could be loaded: the caller must
@@ -51,6 +57,7 @@ func start(save_dir: String, player_node: Node3D) -> bool:
 	session.ground_provider = _query_ground
 	session.overlap_provider = _query_overlap
 	session.state_changed.connect(_on_state_changed)
+	session.start_movement(player.global_position)
 	_rebuild_walls()
 	inventory_changed.emit(session.save["inventory"])
 	return true
@@ -70,6 +77,49 @@ func register_fixture(kind: String, id: String, type_id: String, body: Node3D) -
 
 func register_spawn(position: Vector3) -> void:
 	session.register_spawn(position)
+
+
+## The game's own deliberate move of the player (spawn, respawn). Anything else that
+## moves the character faster than it can walk/jump/fall is judged by MovementRules.
+func teleport_player(position: Vector3) -> void:
+	player.global_position = position
+	if "velocity" in player:
+		player.velocity = Vector3.ZERO
+	if session != null:
+		session.reset_movement(position)
+
+
+func _physics_process(delta: float) -> void:
+	if session == null or player == null:
+		return
+	_sample_left -= delta
+	if _sample_left > 0.0:
+		return
+	_sample_left = MOVEMENT_SAMPLE_SECONDS
+	var body := player as CharacterBody3D
+	var r := session.observe_movement({
+		"pos": player.global_position,
+		"t": session.clock.call(),
+		"grounded": body.is_on_floor() if body != null else true,
+		"walk_speed": PlayerController.SPEED,
+		"jump_height": PlayerController.JUMP_VELOCITY * PlayerController.JUMP_VELOCITY / (2.0 * PlayerController.GRAVITY),
+		"gravity": PlayerController.GRAVITY,
+	})
+	var verdict: String = r["verdict"]
+	movement_counts[verdict] = movement_counts.get(verdict, 0) + 1
+	if verdict == "Violation" and session.movement_config["correct_on_violation"]:
+		var back: Vector3 = session.movement["trusted_pos"]
+		if back.distance_to(player.global_position) >= session.movement_config["correct_min_distance"]:
+			var from := player.global_position
+			player.global_position = back
+			if body != null:
+				body.velocity = Vector3.ZERO
+			MovementRules.rebase_after_correction(session.movement, back, session.clock.call())
+			movement_corrected.emit(from, back)
+			message.emit("Moved back: impossible movement")
+	var line := MovementRules.take_log_line(session.movement, session.clock.call(), session.movement_config)
+	if line != "":
+		print("[movement] ", line)
 
 
 ## The only door from the client side into game state.

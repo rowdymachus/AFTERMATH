@@ -1,6 +1,6 @@
 # Slice check IDs (tests/slice_cli.gd)
 
-IDs are assigned in run order. SL01-SL52 are unchanged since fc974d2; SL53-SL55 were added after the audit of 1af1c7c. Resource regrowth in the slice uses an injected wall clock, never a real wait (see ARCHITECTURE.md).
+IDs are assigned in run order. SL01-SL52 unchanged since fc974d2; SL53-SL55 added after the audit of 1af1c7c (58b5b15); SL56-SL60 movement sanity. Tests move the player only through WorldAdapter.teleport_player (spawn-style, with grace); a raw position change is judged as movement. Regrowth uses an injected wall clock, never a real wait.
 
 ```
 PASS SL01 fresh start loads a new save
@@ -58,4 +58,9 @@ PASS SL52 broken save not overwritten on exit
 PASS SL53 wall over the spawn point refused (got TooCloseToFixture)
 PASS SL54 depleted tree loads as a stump
 PASS SL55 stump shows as a full tree after regrowth without a chop
+PASS SL56 walking and jumping: no Suspect/Violation ({ "Ok": 34 })
+PASS SL57 15 m jump in one sample: Violation ({ "Violation": 1, "Ok": 2 })
+PASS SL58 player moved back (now (-4.2, 0.0, 0.0))
+PASS SL59 action right after it refused (got RecentViolation)
+PASS SL60 after the lock the action works again
 ```

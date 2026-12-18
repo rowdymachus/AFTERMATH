@@ -19,7 +19,7 @@ github.com/godotengine/godot-builds/releases/tag/4.8-stable)
 2. If the downloaded zip is still there, in PowerShell:
    `certutil -hashfile "$HOME\Downloads\Godot_v4.8-stable_win64.exe.zip" SHA512`
    and compare with the win64 hash above.
-3. Open `tests/TestRunner.tscn`, press F6. Expected: `AFTERMATH tests: 93 passed, 0 failed (7 files)`.
+3. Open `tests/TestRunner.tscn`, press F6. Expected: `AFTERMATH tests: 108 passed, 0 failed (8 files)`.
    This runs the save tests (including the failure matrix) on the Windows filesystem.
 4. Press F5 (runs the project main scene, scenes/main.tscn), play the loop: E on the rack (axe), E on the tree
    x4, E on the sawhorse x2, look at the ground and press B, X on the wall, close the
