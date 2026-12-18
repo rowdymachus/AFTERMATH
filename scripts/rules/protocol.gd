@@ -31,7 +31,12 @@ const RATES := {
 }
 const STRIKE_LIMIT := 20             ## invalid / over-rate messages ...
 const STRIKE_WINDOW := 10.0          ## ... within this many seconds -> disconnect
-const RESULT_CACHE := 64             ## results remembered per peer for duplicate seqs
+const RESULT_CACHE := 64             ## results remembered per peer for duplicate seqs ...
+const RESULT_TTL := 60.0             ## ... and for at most this many seconds
+## Structure limits checked on every client message before its fields are read.
+const MAX_DEPTH := 6
+const MAX_COLLECTION := 32           ## entries in any one array or object
+const MAX_STRING := 128              ## characters in any one string (keys included)
 
 const C2S_TYPES := ["hello", "intent", "move", "bye"]
 const S2C_TYPES := ["welcome", "result", "world", "inventory", "correct", "players", "refuse"]
@@ -88,7 +93,39 @@ static func decode_c2s(bytes: PackedByteArray) -> Dictionary:
 	var json := JSON.new()
 	if json.parse(text) != OK or typeof(json.data) != TYPE_DICTIONARY:
 		return {"ok": false, "reason": "NotJson", "msg": {}}
+	var bounds := check_bounds(json.data)
+	if bounds != "":
+		return {"ok": false, "reason": "Bounds", "detail": bounds, "msg": {}}
 	return validate_c2s(json.data)
+
+
+## "" if the value respects MAX_DEPTH / MAX_COLLECTION / MAX_STRING, else what broke.
+## Iterative (no recursion), so a hostile nesting depth cannot exhaust the stack.
+static func check_bounds(root: Variant) -> String:
+	var stack: Array = [[root, 1]]
+	while not stack.is_empty():
+		var item: Array = stack.pop_back()
+		var v: Variant = item[0]
+		var depth: int = item[1]
+		if depth > MAX_DEPTH:
+			return "depth > %d" % MAX_DEPTH
+		match typeof(v):
+			TYPE_STRING:
+				if v.length() > MAX_STRING:
+					return "string longer than %d" % MAX_STRING
+			TYPE_ARRAY:
+				if v.size() > MAX_COLLECTION:
+					return "array longer than %d" % MAX_COLLECTION
+				for e in v:
+					stack.append([e, depth + 1])
+			TYPE_DICTIONARY:
+				if v.size() > MAX_COLLECTION:
+					return "object with more than %d keys" % MAX_COLLECTION
+				for k in v:
+					if str(k).length() > MAX_STRING:
+						return "key longer than %d" % MAX_STRING
+					stack.append([v[k], depth + 1])
+	return ""
 
 
 static func validate_c2s(m: Variant) -> Dictionary:
@@ -110,7 +147,7 @@ static func validate_c2s(m: Variant) -> Dictionary:
 			return {"ok": true, "reason": "", "msg": {"type": "hello", "name": m["name"], "key": m["key"]}}
 		"intent":
 			var seq: Variant = m.get("seq")
-			if not _is_int(seq) or seq < 0 or seq > MAX_SEQ:
+			if not _is_int(seq) or seq < 1 or seq > MAX_SEQ:
 				return bad.call("BadSeq")
 			if typeof(m.get("intent")) != TYPE_DICTIONARY:
 				return bad.call("BadIntent")
@@ -152,19 +189,33 @@ static func decode_s2c(bytes: PackedByteArray) -> Dictionary:
 
 # ---------------------------------------------------------------- per-peer guard (server side)
 
-## Per-connection bookkeeping: rate limits, strikes, hello-once, duplicate seqs.
+## Per-connection bookkeeping: rate limits, strikes, hello-once, sequence policy.
+## ONE PeerGuard per connection; a reconnect gets a new one (nothing is inherited: no
+## greeting, no seq, no cached results). Sequence policy for intents:
+##   * seqs start at 1 and go up by exactly 1 on each connection
+##   * seq already seen and still cached (<= RESULT_CACHE entries, <= RESULT_TTL s): the
+##     stored result is resent; the intent is NOT executed again
+##   * seq already seen but no longer cached: dropped (StaleSeq), never re-run
+##   * seq that skips ahead (a gap): dropped (SeqGap), and the next expected seq is
+##     unchanged; ordering comes from the reliable ordered channel, so a gap is a client
+##     bug or forgery, not network reordering
+##   * over the intent rate: answered RateLimited and the seq IS consumed (no gap for the
+##     client), plus a strike
+##   * no wraparound: seq never exceeds MAX_SEQ; a client that reaches it reconnects
+##     (at 10 intents/s that is ~6.8 years of one connection)
 ## Usage per packet:  var d := guard.admit(bytes, now)
-##   d.action == "handle"     -> process d.msg
-##   d.action == "replay"     -> resend d.result (same seq seen before; NOT executed again)
-##   d.action == "drop"       -> ignore (counted as a strike)
-##   d.action == "disconnect" -> close the connection (d.reason)
+##   "handle"     -> process d.msg, then guard.remember(seq, result, now)
+##   "replay"     -> resend d.result (duplicate seq, not executed again)
+##   "reply"      -> send d.result (answered without executing, e.g. RateLimited)
+##   "drop"       -> ignore (counted as a strike)
+##   "disconnect" -> close the connection (d.reason)
 class PeerGuard:
 	var buckets := {}
 	var strikes: Array[float] = []
 	var greeted := false
-	var results := {}          ## seq -> result (last RESULT_CACHE)
+	var results := {}          ## seq -> {"result", "at"}
 	var result_order: Array[int] = []
-	var highest_seq := -1
+	var highest_seq := 0       ## last consumed seq; the next must be highest_seq + 1
 
 	func _take(kind: String, now: float) -> bool:
 		var rate: Array = Protocol.RATES[kind]
@@ -184,7 +235,17 @@ class PeerGuard:
 			return {"action": "disconnect", "reason": "TooManyBadMessages (last: %s)" % reason}
 		return {"action": "drop", "reason": reason}
 
+	func _expire(now: float) -> void:
+		while result_order.size() > 0:
+			var oldest: int = result_order[0]
+			if result_order.size() > Protocol.RESULT_CACHE or now - results[oldest]["at"] > Protocol.RESULT_TTL:
+				results.erase(oldest)
+				result_order.pop_front()
+			else:
+				break
+
 	func admit(bytes: PackedByteArray, now: float) -> Dictionary:
+		_expire(now)
 		var d := Protocol.decode_c2s(bytes)
 		if not d["ok"]:
 			if d["reason"] == "Version" and not greeted:
@@ -192,28 +253,38 @@ class PeerGuard:
 			return _strike(d["reason"], now)
 		var msg: Dictionary = d["msg"]
 		var kind: String = msg["type"]
-		if not _take(kind, now):
-			return _strike("RateLimited:" + kind, now)
 		if kind == "hello":
+			if not _take("hello", now):
+				return _strike("RateLimited:hello", now)
 			if greeted:
 				return _strike("SecondHello", now)
 			greeted = true
 			return {"action": "handle", "msg": msg}
 		if not greeted:
 			return {"action": "disconnect", "reason": "NoHello"}
-		if kind == "intent":
-			var seq: int = msg["seq"]
-			if results.has(seq):
-				return {"action": "replay", "result": results[seq]}
-			if seq <= highest_seq:
-				# an old seq whose result was already forgotten: never execute it again
-				return _strike("StaleSeq", now)
+		if kind != "intent":
+			if not _take(kind, now):
+				return _strike("RateLimited:" + kind, now)
+			return {"action": "handle", "msg": msg}
+		var seq: int = msg["seq"]
+		if results.has(seq):
+			return {"action": "replay", "result": results[seq]["result"]}
+		if seq <= highest_seq:
+			return _strike("StaleSeq", now)
+		if seq != highest_seq + 1:
+			return _strike("SeqGap", now)
+		if not _take("intent", now):
+			var limited := {"seq": seq, "ok": false, "reason": "RateLimited"}
+			remember(seq, limited, now)
+			var s := _strike("RateLimited:intent", now)
+			if s["action"] == "disconnect":
+				return s
+			return {"action": "reply", "result": limited}
 		return {"action": "handle", "msg": msg}
 
-	## Record the result of a handled intent so a resend of the same seq is replayed.
-	func remember(seq: int, result: Dictionary) -> void:
-		results[seq] = result
+	## Record the result of a handled (or answered) intent: consumes the seq.
+	func remember(seq: int, result: Dictionary, now: float) -> void:
+		results[seq] = {"result": result, "at": now}
 		result_order.append(seq)
 		highest_seq = maxi(highest_seq, seq)
-		while result_order.size() > Protocol.RESULT_CACHE:
-			results.erase(result_order.pop_front())
+		_expire(now)

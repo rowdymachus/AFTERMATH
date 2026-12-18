@@ -42,10 +42,16 @@ Invariants for every action:
   decoding), easy to log/fuzz. Client packets over 2 KB are dropped unread.
 - C2S: hello {name, key} · intent {seq, intent} · move {t, pos[3], on_floor} · bye.
   S2C: welcome · result · world · inventory · correct · players · refuse.
-- PeerGuard per connection: hello first and once (wrong version before hello ->
-  disconnect), token-bucket rates (intents 10/s, moves 30/s), 20 bad/over-rate messages
-  in 10 s -> disconnect, duplicate intent seq -> the stored result is resent and the
-  intent is NOT executed again; an old seq no longer cached is dropped, never re-run.
+- Structure bounds before any field is read: depth <= 6, <= 32 entries per array/object,
+  <= 128 characters per string or key (iterative check, P10).
+- PeerGuard, one per connection (a reconnect starts fresh: nothing before hello, no
+  inherited seqs or results; P09). Hello first and once; token-bucket rates (intents
+  10/s, moves 30/s); 20 bad/over-rate messages in 10 s -> disconnect.
+- Sequence policy (P08): intent seqs start at 1 and rise by exactly 1 per connection.
+  Duplicate still cached -> stored result resent, NOT executed again; cached <= 64 entries
+  and <= 60 s (P06). Seen but evicted -> dropped (StaleSeq), never re-run. Skipping ahead
+  -> dropped (SeqGap), expected seq unchanged. Over the rate -> answered RateLimited and
+  the seq is consumed (P05). No wraparound: beyond 2^31-1 is invalid; reconnect instead.
 - The intent payload is the G2 intent; GameSession still validates it (P01-P07).
 
 ## Save files (G3.0: split + journal + lock) - SplitSaveStore
