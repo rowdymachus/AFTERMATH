@@ -394,3 +394,150 @@ func test_x17_unknown_or_foreign_owner_is_never_taken_over() -> bool:
 	check(not r2["ok"] and r2["why"] == "OtherMachine", "a lock from another machine cannot be judged: %s" % str(r2))
 	_cleanup_all(d)
 	return true
+
+
+## Every file and directory under d (recursively) with its bytes: the "nothing changed" proof.
+func _tree(d: String) -> Dictionary:
+	var out := {}
+	for f in DirAccess.get_files_at(d):
+		out[f] = FileAccess.get_file_as_string(d.path_join(f))
+	for sub in DirAccess.get_directories_at(d):
+		out[sub + "/"] = _tree(d.path_join(sub))
+	return out
+
+
+func _owner(d: String, info: Dictionary) -> void:
+	DirAccess.make_dir_recursive_absolute(d.path_join("world.lock"))
+	var f := FileAccess.open(d.path_join("world.lock").path_join("owner.json"), FileAccess.WRITE)
+	f.store_string(JSON.stringify(info) if not info.has("_raw") else info["_raw"])
+	f.close()
+
+
+func _world_with_data() -> String:
+	var d := _dir()
+	var st := _store(d, "first")
+	st.save(_state(4, 1), NOW)
+	st.release_lock()
+	return d
+
+
+func test_x18_ambiguous_owners_refuse_and_change_nothing() -> bool:
+	var host := SplitSaveStore.host_id()
+	var dead := func(_pid: int) -> bool: return false
+	var cases := {
+		"malformed_json": [{"_raw": "{owner"}, dead],
+		"not_an_object": [{"_raw": "[1,2,3]"}, dead],
+		"missing_pid": [{"name": "x", "token": "t", "generation": 1, "host": host}, func(pid: int) -> bool: return pid <= 0],
+		"pid_as_text": [{"name": "x", "token": "t", "generation": 1, "host": host, "pid": "1234"}, func(pid: int) -> bool: return pid <= 0],
+		"missing_host": [{"name": "x", "token": "t", "generation": 1, "pid": 4242}, dead],
+		"other_host": [{"name": "x", "token": "t", "generation": 1, "host": "other-pc", "pid": 4242}, dead],
+		# PID reuse: the recorded pid now belongs to an unrelated live process
+		"pid_reused": [{"name": "x", "token": "t", "generation": 1, "host": host, "pid": 4242}, func(_pid: int) -> bool: return true],
+		# the process table cannot be read (permission, tool missing): the check answers alive
+		"inspection_error": [{"name": "x", "token": "t", "generation": 1, "host": host, "pid": 4242}, func(_pid: int) -> bool: return SplitSaveStore.exit_code_alive(-1, 3)],
+	}
+	for name in cases:
+		var d := _world_with_data()
+		_owner(d, cases[name][0])
+		var before := _tree(d)
+		var b := SplitSaveStore.new(d)
+		b.is_alive = cases[name][1]
+		var r := b.acquire_lock("contender", NOW)
+		check(not r["ok"], "%s: must refuse, got %s" % [name, str(r)])
+		check(_tree(d) == before, "%s: refusal changed files or lock" % name)
+		check(not b.load_save(NOW)["ok"] and not b.save(_state(0, 2), NOW)["ok"], "%s: no load/save" % name)
+		check(_tree(d) == before, "%s: load/save attempts changed something" % name)
+		_cleanup_all(d)
+	return true
+
+
+func test_x19_owner_replaced_during_the_takeover_decision() -> bool:
+	# First look: owner dead. While it is being judged, a new live owner replaces the lock
+	# (a real race the process harness found). The takeover must notice and refuse, and the
+	# new owner's lock must stay exactly as it is.
+	var d := _world_with_data()
+	_owner(d, {"name": "dead", "token": "old", "generation": 1, "host": SplitSaveStore.host_id(), "pid": 4242})
+	var b := SplitSaveStore.new(d)
+	var calls := [0]
+	b.is_alive = func(pid: int) -> bool:
+		calls[0] += 1
+		if calls[0] == 1:
+			# the dead owner's lock is replaced by a live one right now
+			DirAccess.remove_absolute(d.path_join("world.lock").path_join("owner.json"))
+			DirAccess.remove_absolute(d.path_join("world.lock"))
+			_owner(d, {"name": "newcomer", "token": "fresh", "generation": 2, "host": SplitSaveStore.host_id(), "pid": OS.get_process_id()})
+			return false
+		return pid == OS.get_process_id()
+	var r := b.acquire_lock("contender", NOW)
+	check(not r["ok"] and r.get("why") == "OwnerChanged", "must refuse: %s" % str(r))
+	var owner: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(d.path_join("world.lock").path_join("owner.json")))
+	check(owner["token"] == "fresh", "the newcomer's lock is untouched")
+	check(not DirAccess.dir_exists_absolute(d.path_join("world.lock.takeover")), "takeover mutex released")
+	_cleanup_all(d)
+	return true
+
+
+func test_x20_crashed_takeover_mutex_fails_closed_until_manual_recovery() -> bool:
+	var d := _world_with_data()
+	_owner(d, {"name": "dead", "token": "old", "generation": 1, "host": SplitSaveStore.host_id(), "pid": 4242})
+	DirAccess.make_dir_absolute(d.path_join("world.lock.takeover"))  # left by a crashed taker
+	var before := _tree(d)
+	var b := SplitSaveStore.new(d)
+	b.is_alive = func(_pid: int) -> bool: return false
+	var r := b.acquire_lock("contender", NOW)
+	check(not r["ok"] and r.get("why") == "TakeoverInProgress", str(r))
+	check(_tree(d) == before, "nothing changed")
+	var f := SplitSaveStore.force_unlock(d, SplitSaveStore.FORCE_PHRASE)
+	check(f["ok"] and f["moved"].size() == 2, "lock + takeover mutex moved aside: %s" % str(f))
+	check(b.acquire_lock("contender", NOW)["ok"], "opens after manual recovery")
+	b.release_lock()
+	_cleanup_all(d)
+	return true
+
+
+func test_x21_force_unlock_moves_locks_and_touches_no_data() -> bool:
+	var d := _dir()
+	var a := _store(d, "server_a")
+	a.save(_state(8, 0), NOW)
+	a.crash_after = "world"          # leaves journal + commit mutex, like a crash mid-save
+	a.save(_state(4, 1), NOW + 1)
+	var data_before := {}
+	for f in DirAccess.get_files_at(d):
+		data_before[f] = FileAccess.get_file_as_string(d.path_join(f))
+	var lock_owner := FileAccess.get_file_as_string(d.path_join("world.lock").path_join("owner.json"))
+	var r := SplitSaveStore.force_unlock(d, SplitSaveStore.FORCE_PHRASE)
+	check(r["ok"] and r["moved"].size() == 2, str(r))
+	var data_after := {}
+	for f in DirAccess.get_files_at(d):
+		data_after[f] = FileAccess.get_file_as_string(d.path_join(f))
+	check(data_after == data_before, "world/player/journal/backup files byte-identical")
+	check("journal.json" in data_after, "journal kept (the next load decides about it)")
+	var aside: String = r["moved"][0]
+	check(FileAccess.get_file_as_string(d.path_join(aside).path_join("owner.json")) == lock_owner, "old lock moved with its owner file, not deleted")
+	_cleanup_all(d)
+	return true
+
+
+func test_x22_liveness_helpers_fail_closed() -> bool:
+	# /proc: positive evidence of absence only when the process table is fully visible
+	var root := _dir()
+	DirAccess.make_dir_absolute(root.path_join("1"))
+	DirAccess.make_dir_absolute(root.path_join("777"))
+	check(SplitSaveStore.linux_proc_alive(777, root), "present pid -> alive")
+	check(not SplitSaveStore.linux_proc_alive(888, root), "absent pid with pid 1 visible -> dead")
+	DirAccess.remove_absolute(root.path_join("1"))   # hidepid: other processes hidden
+	check(SplitSaveStore.linux_proc_alive(888, root), "hidden process table -> unknown -> alive")
+	_cleanup_all(root)
+	# exit codes: only the one "not found" code means dead
+	check(not SplitSaveStore.exit_code_alive(1, 1), "ps: 1 = not found")
+	for code in [0, -1, 2, 127, 255]:
+		check(SplitSaveStore.exit_code_alive(code, 1), "ps exit %d must count as alive" % code)
+	check(not SplitSaveStore.exit_code_alive(3, 3), "powershell: 3 = not found")
+	for code in [0, -1, 1, 4]:
+		check(SplitSaveStore.exit_code_alive(code, 3), "powershell exit %d must count as alive" % code)
+	# real OS (Linux here): own process alive, pid 0 / negative unknown -> alive
+	check(SplitSaveStore.process_alive(OS.get_process_id()), "own pid")
+	check(SplitSaveStore.process_alive(0) and SplitSaveStore.process_alive(-5), "invalid pid -> alive")
+	if OS.get_name() == "Linux":
+		check(not SplitSaveStore.process_alive(4_000_000), "a pid that cannot exist on Linux -> dead")
+	return true

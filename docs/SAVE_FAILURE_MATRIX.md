@@ -56,6 +56,14 @@ Lock tests (no takeover of a live owner, review 2026-12-18):
   0 winners during the freeze, and after it died the next owner loaded its complete save.
   Without the takeover re-check this harness produced 2 winners (fixed). A planted
   non-atomic acquire let 8 win.
+- Ambiguous cases (review 2026-12-18), each refuses with the whole directory tree,
+  lock directories included, byte-identical: X18 malformed / non-object / missing pid /
+  pid as text (found accepted at first, fixed) / missing host / other host / PID reuse /
+  inspection error; X19 owner replaced during the takeover decision (refused, newcomer's
+  lock untouched); X20 a crashed takeover mutex blocks takeover until force_unlock;
+  X21 force_unlock moves lock + commit mutex aside, world/player/journal/backup files
+  byte-identical, old lock kept with its owner file; X22 liveness helpers: /proc with
+  hidepid -> alive, only "not found" exit codes mean dead (ps 1, PowerShell 3).
 
 **Scope of these results:** simulated process crashes (hooks) and real concurrent
 processes on Linux. NOT power-loss durability (no fsync), NOT Windows (pending), NOT a

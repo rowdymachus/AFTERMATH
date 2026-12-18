@@ -34,7 +34,14 @@ a lock. Close the other game. If you are sure nothing is using the world (for ex
 owner process shows as running only because its PID was reused by something else, or the
 lock came from another computer through a shared folder):
 
+**Before forcing: close every game and server that might use this world.** Forcing
+while one still runs lets two writers touch the same files. Then:
+
 `SplitSaveStore.force_unlock(<world dir>, "I closed every game using this world")`
+
+It refuses without that exact phrase. It only moves lock directories aside (kept, with
+their owner files); world, player, journal and backup files are never touched (X21). If a
+journal is present, the next load decides about it (replays it if intact, refuses if not).
 
 moves `world.lock/`, `world.commit/` and `world.lock.takeover/` aside (kept, not deleted).
 A lock whose owner process no longer exists on this machine is taken over automatically
@@ -54,7 +61,7 @@ Guaranteed (tested with real processes on Linux, tests/lock_race.sh):
 - A holder whose token/generation no longer matches is refused at heartbeat, at every
   save, inside the commit mutex and before each file.
 Not guaranteed / not verified:
-- Windows: the liveness check uses `tasklist`; not yet run on Windows (owner checklist).
+- Windows: the liveness check uses PowerShell Get-Process exit codes (language independent); not yet run on Windows (owner checklist).
 - PID reuse can make a dead owner look alive -> the game refuses (safe) -> force_unlock.
 - A lock from another machine (shared folder) is never judged -> force_unlock.
 - Power loss: no fsync or directory sync. Recovery covers process crashes.

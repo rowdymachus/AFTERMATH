@@ -64,7 +64,7 @@ func _player_base() -> String:
 #   * acquire = make_dir("world.lock"): exactly one creator wins, even when several
 #     processes try at the same instant (tests/lock_race.sh, real processes)
 #   * owner.json inside it: random token, generation, host id, pid, heartbeat
-#   * an existing lock is taken over ONLY when its owner process is proven gone on this
+#   * an existing lock is taken over ONLY when its owner process is PROVEN gone on this
 #     same machine (a dead process cannot write), and only under a takeover mutex that
 #     re-checks the owner, so a live lock that just replaced the dead one is never moved. Owner alive (even frozen), on another
 #     machine, unreadable, or liveness unknown -> REFUSE; a person recovers by hand
@@ -100,7 +100,9 @@ static func host_id() -> String:
 	return id if id != "" else "unknown-host"
 
 
-## True if the process exists, or if that cannot be determined (fail closed).
+## True if the process exists, or if that cannot be determined (fail closed). Every
+## "dead" answer needs positive evidence of absence; errors, missing tools, hidden
+## process tables or unparseable output all answer "alive" (the caller then refuses).
 static func process_alive(pid: int) -> bool:
 	if pid <= 0:
 		return true
@@ -109,17 +111,30 @@ static func process_alive(pid: int) -> bool:
 	match OS.get_name():
 		"Linux", "FreeBSD", "NetBSD", "OpenBSD", "BSD":
 			if DirAccess.dir_exists_absolute("/proc/self"):
-				return DirAccess.dir_exists_absolute("/proc/%d" % pid)
-			return OS.execute("ps", ["-p", str(pid)]) == 0
+				return linux_proc_alive(pid, "/proc")
+			return exit_code_alive(OS.execute("ps", ["-p", str(pid)]), 1)
 		"macOS":
-			return OS.execute("ps", ["-p", str(pid)]) == 0
+			return exit_code_alive(OS.execute("ps", ["-p", str(pid)]), 1)
 		"Windows":
-			var out: Array = []
-			var code := OS.execute("tasklist", ["/FI", "PID eq %d" % pid, "/NH", "/FO", "CSV"], out)
-			if code != 0 or out.is_empty():
-				return true
-			return ("\"%d\"" % pid) in str(out[0])
+			# PowerShell exit codes do not depend on the system language (tasklist's text does).
+			var script := "if (Get-Process -Id %d -ErrorAction SilentlyContinue) { exit 0 } else { exit 3 }" % pid
+			return exit_code_alive(OS.execute("powershell", ["-NoProfile", "-NonInteractive", "-Command", script]), 3)
 	return true
+
+
+## /proc based check. A /proc mounted with hidepid hides other users' processes, which
+## would make them look dead: PID 1 always exists, so if it is not visible the answer is
+## unknown -> alive.
+static func linux_proc_alive(pid: int, proc_root: String) -> bool:
+	if not DirAccess.dir_exists_absolute(proc_root.path_join("1")):
+		return true
+	return DirAccess.dir_exists_absolute(proc_root.path_join(str(pid)))
+
+
+## Only the one exit code that positively means "no such process" counts as dead.
+## Anything else (found = 0, tool missing = -1, errors, other codes) counts as alive.
+static func exit_code_alive(code: int, dead_code: int) -> bool:
+	return code != dead_code
 
 
 static func _random_hex(n: int) -> String:
@@ -153,6 +168,11 @@ func _write_json(path: String, d: Dictionary) -> bool:
 func _still_a_writer(info: Dictionary) -> String:
 	if info.is_empty() or info.has("unreadable"):
 		return "OwnerUnknown"   # mid-creation or damaged: never guess
+	# a record that is not exactly what _write_owner writes is never judged
+	var pid: Variant = info.get("pid")
+	var pid_ok: bool = (typeof(pid) == TYPE_INT or (typeof(pid) == TYPE_FLOAT and is_finite(pid) and pid == floorf(pid))) and pid > 0
+	if not pid_ok or typeof(info.get("host")) != TYPE_STRING or typeof(info.get("token")) != TYPE_STRING:
+		return "OwnerUnknown"
 	if str(info.get("host", "")) != host_id():
 		return "OtherMachine"
 	if is_alive.call(int(info.get("pid", 0))):
