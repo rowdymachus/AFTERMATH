@@ -49,6 +49,11 @@ Invariants for every action:
   unknown types (G19). A saved entry applies only to a registered node with that id;
   a well-formed entry for an unknown id is kept untouched and never applied (G18),
   like unknown top-level fields. Malformed entries are quarantined (s16, s17).
+  Unknown entries stay inert and count toward the same cap as all entries
+  (MAX_RESOURCE_NODES = 500; extra entries are quarantined).
+- Duplicate keys in the save file: JSON objects hold one value per key, and Godot's
+  parser keeps the LAST duplicate (pinned by s18). Duplicates are therefore collapsed,
+  not detected or rejected. Accepted limitation; only a hand-edited file can have them.
 - regrow_at must be a whole number of seconds in [0, 4102444800] (2100-01-01).
 
 ## Collision layers
