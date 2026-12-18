@@ -71,6 +71,65 @@ echo "$k" | grep -q "source=files" && echo "$k" | grep -q "planks=11" && [ $kcod
 
 # 7. bad arguments
 b=$(run --server --world relative/dir); [ $? -eq 4 ] && ok "relative --world refused (exit 4)" || bad "bad args: $b"
-rm -rf "$DIR" "$W.stop"
+
+# 8. stop-file rules (B05): never deleted at start, paths confined, odd entries fail safe
+waitfor() { for i in $(seq 1 150); do grep -q "$2" "$1" && return 0; sleep 0.1; done; return 1; }
+# 8a. a stop request already present at start is refused and LEFT IN PLACE; world untouched
+touch "$W.stop"; before=$(tree_hash "$W")
+o=$(run --server --world "$W" --run-seconds 1); oc=$?
+[ $oc -eq 6 ] && [ -f "$W.stop" ] && [ "$before" = "$(tree_hash "$W")" ] && [ ! -d "$W/world.lock" ] && ok "pre-existing stop file: start refused (exit 6), file kept, world untouched" || bad "pre-existing stop: $oc $o"
+rm -f "$W.stop"; mkdir "$W.stop"
+o=$(run --server --world "$W" --run-seconds 1); oc=$?
+[ $oc -eq 6 ] && [ -d "$W.stop" ] && ok "pre-existing stop DIRECTORY: refused (exit 6), left in place" || bad "pre-existing stop dir: $oc $o"
+rmdir "$W.stop"
+echo secret > "$DIR/target.txt"; ln -s "$DIR/target.txt" "$W.stop"
+o=$(run --server --world "$W" --run-seconds 1); oc=$?
+[ $oc -eq 6 ] && [ -L "$W.stop" ] && grep -q secret "$DIR/target.txt" && ok "pre-existing stop SYMLINK: refused (exit 6), link and target untouched" || bad "pre-existing stop link: $oc $o"
+rm -f "$W.stop"
+# 8b. stop paths outside the control location are refused before the world is touched
+before=$(tree_hash "$W"); allbad=1
+for sp in "relative.stop" "$DIR/../escape.stop" "$DIR/./world.stop" "$W/inside.stop" "/tmp/elsewhere_$$.stop" "$DIR/nodir/x.stop"; do
+  o=$(run --server --world "$W" --stop-file "$sp" --run-seconds 1); [ $? -eq 6 ] || { allbad=0; echo "    accepted: $sp"; }
+done
+[ $allbad -eq 1 ] && [ "$before" = "$(tree_hash "$W")" ] && ok "traversal/relative/inside-world/elsewhere stop paths refused (exit 6), world untouched" || bad "a bad stop path was accepted"
+# 8c. startup race: a request created right AFTER the start-up check is honoured, never lost
+run --server --world "$W" --test-startup-delay 2 > "$DIR/r1.txt" &
+R1=$!
+waitfor "$DIR/r1.txt" "stop control ok" && touch "$W.stop"   # inside the widened window, before load
+wait $R1; rc=$?
+[ $rc -eq 0 ] && grep -q "\[server\] ready" "$DIR/r1.txt" && grep -q "lock released" "$DIR/r1.txt" && [ ! -e "$W.stop" ] && ok "stop created during start-up: honoured after load, consumed, exit 0" || bad "startup race: $rc $(cat "$DIR/r1.txt")"
+# 8d. repeated stop requests: one orderly stop, one final save
+run --server --world "$W" --test-add-planks 1 > "$DIR/r2.txt" &
+R2=$!
+waitfor "$DIR/r2.txt" "\[server\] ready"; touch "$W.stop"; touch "$W.stop"; sleep 0.05; touch "$W.stop"
+wait $R2; rc=$?
+n=$(grep -c "final save ok=true" "$DIR/r2.txt")
+rm -f "$W.stop"   # a touch that landed after the removal is a request for the NEXT run; clear it
+[ $rc -eq 0 ] && [ "$n" -eq 1 ] && ok "repeated stop requests: one final save, exit 0" || bad "repeated stop: $rc saves=$n $(cat "$DIR/r2.txt")"
+# 8e. a symlink created as the request: the LINK is removed, its target is never touched
+run --server --world "$W" > "$DIR/r3.txt" &
+R3=$!
+waitfor "$DIR/r3.txt" "\[server\] ready"; ln -s "$DIR/target.txt" "$W.stop"
+wait $R3; rc=$?
+[ $rc -eq 0 ] && [ ! -L "$W.stop" ] && grep -q secret "$DIR/target.txt" && ok "symlink request: stopped, link removed, target intact" || bad "symlink request: $rc $(cat "$DIR/r3.txt")"
+# 8f. an unreadable request still stops the server (only presence is checked)
+run --server --world "$W" > "$DIR/r4.txt" &
+R4=$!
+waitfor "$DIR/r4.txt" "\[server\] ready"; touch "$W.stop.tmp"; chmod 000 "$W.stop.tmp"; mv "$W.stop.tmp" "$W.stop"
+wait $R4; rc=$?
+[ $rc -eq 0 ] && [ ! -e "$W.stop" ] && ok "mode-000 stop file: stopped, removed, exit 0 (note: run as $(whoami))" || bad "unreadable request: $rc $(cat "$DIR/r4.txt")"
+# 8g. an unremovable request (a directory): lock released but exit 7, never a silent 0;
+#     the next start refuses until the operator clears it
+run --server --world "$W" > "$DIR/r5.txt" &
+R5=$!
+waitfor "$DIR/r5.txt" "\[server\] ready"; mkdir "$W.stop"; touch "$W.stop/keep"
+wait $R5; rc=$?
+[ $rc -eq 7 ] && [ -f "$W.stop/keep" ] && [ ! -d "$W/world.lock" ] && grep -q "incomplete" "$DIR/r5.txt" && ok "directory request: exit 7 (incomplete), lock released, directory kept" || bad "dir request: $rc $(cat "$DIR/r5.txt")"
+o=$(run --server --world "$W" --run-seconds 1); oc=$?
+[ $oc -eq 6 ] && ok "next start refuses while that request is still there (exit 6)" || bad "after dir request: $oc"
+rm -rf "$W.stop"
+r=$(run --server --world "$W" --run-seconds 1.5); rc=$?
+[ $rc -eq 0 ] && echo "$r" | grep -q "planks=12" && ok "after clearing it the world starts normally (12 planks: nothing lost)" || bad "final restart: $rc $r"
+rm -rf "$DIR"
 if [ $fail -eq 0 ]; then echo "SERVER BOUNDARY: PASS"; else echo "SERVER BOUNDARY: FAIL"; fi
 exit $fail

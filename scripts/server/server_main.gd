@@ -5,14 +5,29 @@ extends Node
 ##        [--stop-file <path>] [--seed-planks N] [--test-add-planks N]
 ## Graceful stop (the supported trigger): create the stop file, by default
 ## "<world dir>.stop" next to the world folder. The server then refuses new work, saves
-## if anything changed, releases its lock and exits 0. Works the same on every OS.
+## if anything changed, releases its lock and exits 0. (Same code on every OS; tested on
+## Linux only.)
+## Stop-file rules (tests/server_boundary.sh, B04-B05):
+##  - The stop path must be absolute, already normalized (no "..", "." or "//"), and sit
+##    directly beside the world folder (same parent). Anything else: exit 6, world untouched.
+##  - A stop request already present at start is NEVER deleted: the server refuses to
+##    start (exit 6) and leaves it for the operator to remove. So a request cannot be
+##    silently consumed by startup; one created at any moment after that check is honoured.
+##  - Any entry at the stop path counts as a request (file, symlink, directory). Only its
+##    presence is checked, never its content, so an unreadable file still stops the server.
+##  - On stop the server removes a file or symlink (the link itself, never its target).
+##    A directory is left alone. If the request cannot be removed, or the final save
+##    failed, the server still releases its lock but exits 7 (stop incomplete), never 0.
 ## OS signals are NOT a graceful stop: SIGTERM/SIGKILL end the process without a save
 ## (tested in tests/server_boundary.sh as the crash path: the next server takes over the
 ## dead owner's lock and loads the last saved state).
 ## It is the ONLY role that opens a world store, and it keeps the store (and its lock)
 ## for its whole lifetime: load once at start, save on orderly shutdown, heartbeat while
 ## running. Exit codes: 0 orderly stop, 2 world locked by another live process,
-## 3 world could not be loaded (nothing written), 4 bad arguments / role refused.
+## 3 world could not be loaded (nothing written), 4 bad arguments / role refused,
+## 5 lost the lock, 6 stop control refused at start (bad stop path, or a stop request
+## already present; nothing touched), 7 stopped but incomplete (final save failed or the
+## stop request could not be removed; lock released).
 ## No network yet: the protocol (hello/welcome) is the next G3.0 step.
 
 var world_dir := ""
@@ -22,10 +37,13 @@ var _deadline := -1.0
 var _stop_file := ""
 var _heartbeat_left := SplitSaveStore.LOCK_HEARTBEAT_SECONDS
 var _stopping := false
+var _stop_poll_left := 0.0
+const STOP_POLL_SECONDS := 0.2
 
 
 static func parse_args(args: PackedStringArray) -> Dictionary:
-	var out := {"world": "", "run_seconds": -1.0, "stop_file": "", "seed_planks": 0, "test_add_planks": 0}
+	var out := {"world": "", "run_seconds": -1.0, "stop_file": "", "seed_planks": 0, "test_add_planks": 0,
+		"test_startup_delay": 0.0}
 	var i := 0
 	while i < args.size():
 		var a := args[i]
@@ -36,8 +54,45 @@ static func parse_args(args: PackedStringArray) -> Dictionary:
 			"--stop-file": out["stop_file"] = v; i += 1
 			"--seed-planks": out["seed_planks"] = v.to_int(); i += 1
 			"--test-add-planks": out["test_add_planks"] = v.to_int(); i += 1
+			"--test-startup-delay": out["test_startup_delay"] = v.to_float(); i += 1
 		i += 1
 	return out
+
+
+## Default stop path: "<world dir>.stop", beside the world folder.
+static func default_stop_path(world: String) -> String:
+	return world.simplify_path().trim_suffix("/") + ".stop"
+
+
+## "" if `stop` is an acceptable stop path for `world`, else why not.
+static func stop_path_problem(world: String, stop: String) -> String:
+	if stop == "" or not stop.is_absolute_path():
+		return "stop path must be absolute"
+	if stop.simplify_path() != stop or stop.ends_with("/"):
+		return "stop path must be normalized (no '..', '.', '//' or trailing '/')"
+	var w := world.simplify_path().trim_suffix("/")
+	if stop == w:
+		return "stop path cannot be the world folder"
+	if stop.get_base_dir() != w.get_base_dir():
+		return "stop path must sit directly beside the world folder (in %s)" % w.get_base_dir()
+	if not DirAccess.dir_exists_absolute(stop.get_base_dir()):
+		return "stop path folder does not exist"
+	return ""
+
+
+## What is at `path`, without following a symlink: "none", "file", "link" or "dir".
+static func stop_entry(path: String) -> String:
+	var d := DirAccess.open(path.get_base_dir())
+	if d == null:
+		return "none"
+	var n := path.get_file()
+	if d.is_link(n):
+		return "link"
+	if d.dir_exists(n):
+		return "dir"
+	if d.file_exists(n):
+		return "file"
+	return "none"
 
 
 func _ready() -> void:
@@ -49,6 +104,19 @@ func _ready() -> void:
 	if not StoreAuthority.claim("server"):
 		_exit(4, "process role already '%s'" % StoreAuthority.role())
 		return
+	# Stop control is checked BEFORE the world is touched.
+	_stop_file = a["stop_file"] if a["stop_file"] != "" else default_stop_path(world_dir)
+	var why := stop_path_problem(world_dir, _stop_file)
+	if why != "":
+		_exit(6, why)
+		return
+	var present := stop_entry(_stop_file)
+	if present != "none":
+		_exit(6, "a stop request (%s) is already at %s; it was left in place. Remove it to start." % [present, _stop_file])
+		return
+	print("[server] stop control ok: ", _stop_file)
+	if a["test_startup_delay"] > 0.0: # test-only: widens the window after the check
+		OS.delay_msec(int(a["test_startup_delay"] * 1000.0))
 	var now := int(Time.get_unix_time_from_system())
 	store = SplitSaveStore.new(world_dir)
 	var lock := store.acquire_lock("server_%d" % OS.get_process_id(), now)
@@ -74,9 +142,6 @@ func _ready() -> void:
 	if a["test_add_planks"] > 0: # test-only: a change that only the final save can persist
 		InventoryRules.add(session.save["inventory"], "plank", a["test_add_planks"])
 		session.dirty = true
-	_stop_file = a["stop_file"] if a["stop_file"] != "" else world_dir.trim_suffix("/") + ".stop"
-	if FileAccess.file_exists(_stop_file):
-		DirAccess.remove_absolute(_stop_file) # a leftover request from an earlier run, not for us
 	if a["run_seconds"] > 0.0:
 		_deadline = Time.get_ticks_msec() / 1000.0 + a["run_seconds"]
 	print("[server] ready world=%s source=%s generation=%d planks=%d walls=%d" % [world_dir, loaded["source"],
@@ -93,8 +158,11 @@ func _process(delta: float) -> void:
 			_exit(5, "lost the world lock; stopping without writing")
 			return
 	var stop_now := _deadline > 0.0 and Time.get_ticks_msec() / 1000.0 >= _deadline
-	if FileAccess.file_exists(_stop_file):
-		stop_now = true
+	_stop_poll_left -= delta
+	if _stop_poll_left <= 0.0:
+		_stop_poll_left = STOP_POLL_SECONDS
+		if stop_entry(_stop_file) != "none":
+			stop_now = true
 	if stop_now:
 		shutdown()
 
@@ -112,14 +180,25 @@ func shutdown() -> void:
 	if _stopping:
 		return
 	_stopping = true
+	var problems: Array[String] = []
 	if session != null and session.dirty:
 		var r := store.save(session.save)
 		print("[server] final save ok=%s %s" % [r["ok"], r.get("reason", "")])
+		if not r["ok"]:
+			problems.append("final save failed: %s" % r.get("reason", ""))
 	store.release_lock()
-	if FileAccess.file_exists(_stop_file):
-		DirAccess.remove_absolute(_stop_file)
-	print("[server] stopped, lock released")
-	get_tree().quit(0)
+	var kind := stop_entry(_stop_file)
+	if kind == "file" or kind == "link":
+		if DirAccess.remove_absolute(_stop_file) != OK or stop_entry(_stop_file) != "none":
+			problems.append("stop request could not be removed: " + _stop_file)
+	elif kind == "dir":
+		problems.append("stop request is a directory and was left in place: " + _stop_file)
+	if problems.is_empty():
+		print("[server] stopped, lock released")
+		get_tree().quit(0)
+	else:
+		print("[server] exit 7: stopped (lock released) but incomplete: ", "; ".join(problems))
+		get_tree().quit(7)
 
 
 func _notification(what: int) -> void:

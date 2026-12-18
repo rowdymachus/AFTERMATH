@@ -51,9 +51,19 @@ Invariants for every action:
   --stop-file). OS signals are NOT graceful: SIGTERM/SIGKILL end the process without a
   final save; that is the crash path (next server takes over the dead lock and loads the
   last saved state). Both are tested separately in tests/server_boundary.sh.
+- Stop-file rules (checked BEFORE the world is touched; tested in server_boundary.sh §8):
+  the stop path must be absolute, normalized and directly beside the world folder
+  (else exit 6). A stop request already present at start is never deleted: the server
+  refuses to start (exit 6) and leaves it for the operator, so startup can never consume
+  a request; one created any time after that check is honoured (startup-race test with
+  --test-startup-delay). Any entry counts (file, symlink, directory); content is never
+  read. On stop a file or symlink is removed (the link, never its target); a directory
+  is kept and the server exits 7 ("stopped but incomplete", lock released). A failed
+  final save also gives 7, never 0 (not process-tested: root ignores permissions here).
 - `standalone` is a TEMPORARY legacy mode (the G2 single-process game); it gets no
   network transport and is removed once the networked client plays the whole slice. Exit codes: 0 stop, 2 owned by a
-  live process, 3 load refused (nothing written), 4 bad args, 5 lost the lock.
+  live process, 3 load refused (nothing written), 4 bad args, 5 lost the lock,
+  6 stop control refused at start (nothing touched), 7 stopped but incomplete.
 - Separate-process evidence: tests/server_boundary.sh (Linux): server opens + owns,
   client leaves the world tree byte-identical, second server refused and changes
   nothing, orderly stop releases, restart reloads, kill -9 -> next server takes over.

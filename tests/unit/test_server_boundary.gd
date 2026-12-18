@@ -66,3 +66,28 @@ func test_b03_client_code_has_no_path_to_the_store() -> bool:
 			if f.ends_with(".gd") and f != "store_authority.gd":
 				check(not "_set_role_for_tests" in FileAccess.get_file_as_string(dir.path_join(f)), "%s/%s calls the test-only setter" % [dir, f])
 	return true
+
+
+func test_b04_stop_path_rules() -> bool:
+	var base := ProjectSettings.globalize_path("user://test_saves/b04_%d_%d" % [Time.get_ticks_usec(), randi()])
+	DirAccess.make_dir_recursive_absolute(base)
+	var w := base + "/world"
+	check_eq(ServerMain.default_stop_path(w), w + ".stop")
+	check_eq(ServerMain.default_stop_path(w + "/"), w + ".stop", "trailing slash on the world")
+	check_eq(ServerMain.stop_path_problem(w, w + ".stop"), "", "the default is accepted")
+	check_eq(ServerMain.stop_path_problem(w, base + "/halt"), "", "any name beside the world")
+	for bad in ["", "relative.stop", base + "/../world.stop", base + "/./world.stop", base + "//world.stop",
+			base + "/x/../world.stop", w + "/inside.stop", w, "/tmp/elsewhere.stop", base + "/sub/world.stop",
+			base + "/world.stop/"]:
+		check(ServerMain.stop_path_problem(w, bad) != "", "refused: '%s'" % bad)
+	check(ServerMain.stop_path_problem(base + "/missing/world", base + "/missing/world.stop") != "",
+		"a parent folder that does not exist is refused")
+	check_eq(ServerMain.stop_entry(w + ".stop"), "none")
+	var f := FileAccess.open(w + ".stop", FileAccess.WRITE)
+	f.close()
+	check_eq(ServerMain.stop_entry(w + ".stop"), "file")
+	DirAccess.remove_absolute(w + ".stop")
+	DirAccess.make_dir_absolute(w + ".stop")
+	check_eq(ServerMain.stop_entry(w + ".stop"), "dir")
+	DirAccess.remove_absolute(w + ".stop")
+	return true
