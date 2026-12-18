@@ -31,8 +31,19 @@ var crash_after_step := 0
 var fault := ""
 
 
-func _init(directory: String = "user://saves/slot_1") -> void:
+## Per-instance file names. Default "save" keeps the G2 names (save.json, .tmp, .bak)
+## that the constants MAIN/TMP/BAK document; the split store (G3) uses "world" and
+## "player_<id>" with the same write/recovery rules.
+var main_name := MAIN
+var tmp_name := TMP
+var bak_name := BAK
+
+
+func _init(directory: String = "user://saves/slot_1", base_name: String = "save") -> void:
 	dir_path = directory
+	main_name = base_name + ".json"
+	tmp_name = main_name + ".tmp"
+	bak_name = main_name + ".bak"
 	DirAccess.make_dir_recursive_absolute(dir_path)
 
 
@@ -47,7 +58,7 @@ func save(data: Dictionary) -> Dictionary:
 		return {"ok": false, "reason": "refusing to write invalid save: " + problem}
 	var text := SaveSchema.to_json(data)
 
-	var f := FileAccess.open(_p(TMP), FileAccess.WRITE) if fault != "temp_open" else null
+	var f := FileAccess.open(_p(tmp_name), FileAccess.WRITE) if fault != "temp_open" else null
 	if f == null:
 		return {"ok": false, "reason": "cannot open temp file: %s" % error_string(FileAccess.get_open_error())}
 	f.store_string(text)
@@ -56,7 +67,7 @@ func save(data: Dictionary) -> Dictionary:
 	f.close()
 	if write_err != OK:
 		return {"ok": false, "reason": "temp write failed: %s" % error_string(write_err)}
-	var check := FileAccess.get_file_as_string(_p(TMP))
+	var check := FileAccess.get_file_as_string(_p(tmp_name))
 	if check != text or fault == "readback":
 		return {"ok": false, "reason": "temp file read-back mismatch"}
 	if crash_after_step == 1:
@@ -65,18 +76,18 @@ func save(data: Dictionary) -> Dictionary:
 	var dir := DirAccess.open(dir_path)
 	if dir == null:
 		return {"ok": false, "reason": "cannot open save directory"}
-	if dir.file_exists(MAIN):
-		if dir.file_exists(BAK):
-			var rm := dir.remove(BAK)
+	if dir.file_exists(main_name):
+		if dir.file_exists(bak_name):
+			var rm := dir.remove(bak_name)
 			if rm != OK:
 				return {"ok": false, "reason": "cannot remove old backup: %s" % error_string(rm)}
-		var mv := dir.rename(MAIN, BAK) if fault != "rename_main" else ERR_FILE_CANT_WRITE
+		var mv := dir.rename(main_name, bak_name) if fault != "rename_main" else ERR_FILE_CANT_WRITE
 		if mv != OK:
 			return {"ok": false, "reason": "cannot move save to backup: %s" % error_string(mv)}
 	if crash_after_step == 2:
 		return {"ok": false, "reason": "simulated crash after step 2"}
 
-	var final := dir.rename(TMP, MAIN) if fault != "rename_tmp" else ERR_FILE_CANT_WRITE
+	var final := dir.rename(tmp_name, main_name) if fault != "rename_tmp" else ERR_FILE_CANT_WRITE
 	if final != OK:
 		return {"ok": false, "reason": "cannot move temp into place: %s" % error_string(final)}
 	return {"ok": true, "reason": ""}
@@ -91,16 +102,16 @@ func load_save(now: int) -> Dictionary:
 	var dir := DirAccess.open(dir_path)
 	if dir == null:
 		return {"ok": false, "data": null, "source": "", "notes": notes, "reason": "cannot open save directory"}
-	if dir.file_exists(TMP):
-		notes.append("found leftover %s from an interrupted save (ignored, kept)" % TMP)
+	if dir.file_exists(tmp_name):
+		notes.append("found leftover %s from an interrupted save (ignored, kept)" % tmp_name)
 	var any_file := false
-	for name in [MAIN, BAK]:
+	for name in [main_name, bak_name]:
 		if not dir.file_exists(name):
 			continue
 		any_file = true
 		var attempt := _try_load(name, now)
 		if attempt["ok"]:
-			if name == BAK:
+			if name == bak_name:
 				notes.append("loaded backup: main save missing or unusable")
 			notes.append_array(attempt["notes"])
 			return {"ok": true, "data": attempt["data"], "source": name, "notes": notes, "reason": ""}

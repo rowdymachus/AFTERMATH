@@ -13,7 +13,7 @@ Nothing here has been run on the owner's PC yet. Results go in Notion as
    (Optional: `certutil -hashfile <path to Godot_v4.8-stable_win64.exe.zip> SHA512`,
    compare with docs/WINDOWS_CHECK.md.)
 3. **Tests:** open `tests/TestRunner.tscn`, press **F6**. Expect
-   `AFTERMATH tests: 109 passed, 0 failed (8 files)` in the Output panel.
+   `AFTERMATH tests: 121 passed, 0 failed (9 files)` in the Output panel.
    Copy the last lines if anything fails.
 4. **Play once:** press **F5**. (Actions are refused for the first 1.5 s after start.)
    - Walk to the grey rack, look at it, **E** (axe).
@@ -31,6 +31,10 @@ Nothing here has been run on the owner's PC yet. Results go in Notion as
    - Movement check: run around, jump a lot, jump off things, walk into walls for a
      minute. You should NEVER see "Moved back: impossible movement" or be snapped back.
      If you do, note where and what you were doing (that is a false positive to fix).
+   - Save files: in %APPDATA%\Godot\app_userdata\AFTERMATH\saves\slot_1 you should see
+     world.json and player_local.json after the first save (and world.lock while playing).
+   - Start the game a second time while the first is still open: the second one must
+     say the world is open in another game and not start.
 5. **Stop at the first failure** and keep the Output panel text and the save folder
    (%APPDATA%\Godot\app_userdata\AFTERMATH\saves). Don't change anything to make it pass.
    - The line under "Pack" should always say what E / X / click would do right now.

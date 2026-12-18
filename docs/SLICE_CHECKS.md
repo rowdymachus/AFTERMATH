@@ -1,6 +1,6 @@
 # Slice check IDs (tests/slice_cli.gd)
 
-IDs are assigned in run order. SL01-SL52 unchanged since fc974d2; SL53-SL55 audit fixes (58b5b15); SL56-SL60 movement sanity (b59e380); SL61-SL73 build preview ghost and hint line. Tests move the player only through WorldAdapter.teleport_player (spawn-style, with grace). Regrowth uses an injected wall clock, never a real wait. Ghost colour and hint text are checked as node/label state; how they LOOK on screen is not verified headlessly.
+IDs are assigned in run order. SL01-SL52 unchanged since fc974d2 (SL30 and SL52 now check world.json, since saves are split - 9a G3.0); SL53-SL55 audit fixes; SL56-SL60 movement sanity; SL61-SL73 build preview; SL74-SL79 G3.0 save split (migration, single-writer lock). Tests move the player only through WorldAdapter.teleport_player. Regrowth uses an injected wall clock. Ghost colour and hint text are checked as node/label state, not pixels.
 
 ```
 PASS SL01 fresh start loads a new save
@@ -32,7 +32,7 @@ PASS SL26 dismantle ()
 PASS SL27 wall gone, 2 planks back
 PASS SL28 replayed dismantle: no second refund
 PASS SL29 still 2 planks
-PASS SL30 save file written on quit
+PASS SL30 save files written on quit (world + player)
 PASS SL31 reload succeeds
 PASS SL32 inventory identical after reload
 PASS SL33 no walls after reload (dismantled one stays gone)
@@ -76,4 +76,10 @@ PASS SL70 ghost is red
 PASS SL71 hint explains why (got 'Build: click to place · R rotate · B exit — a wall is already there')
 PASS SL72 rotated ghost near the rack: red, TooCloseToFixture (TooCloseToFixture)
 PASS SL73 ghost hidden outside build mode
+PASS SL74 G2 save.json migrated on load
+PASS SL75 split files written by the migration
+PASS SL76 second game on the same world refused (this world is open in another game (LockedByOther))
+PASS SL77 the refused game did not remove the first game's lock
+PASS SL78 lock released when the game closes
+PASS SL79 the world opens again after the first game closed
 ```

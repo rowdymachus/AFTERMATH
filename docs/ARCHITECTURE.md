@@ -37,6 +37,23 @@ Invariants for every action:
 - Single-player: this is an architecture boundary, not security. A local player can
   edit the process or the save file.
 
+## Save files (G3.0: split + journal + lock) - SplitSaveStore
+- `world.json` (structures, resources, timestamps) and `player_<id>.json` (inventory) in
+  the world directory; single-player id is `local`. Each is a valid SaveSchema document
+  ("role": "world" / "player") written by LocalSaveBackend (temp + read-back + .bak).
+- In memory GameSession still uses ONE combined document; the store splits and joins it
+  (inventory quarantine entries go with the player file, the rest with the world).
+- Commit: journal.json (full new content of every file, written temp + read-back +
+  rename) -> write the files -> remove the journal. Load replays a journal if present,
+  so a crash can never leave the world from one save and the player from another
+  (tests X04-X08; conservation check planks + 4 x walls).
+- `world.lock` {holder, pid, heartbeat}: one game/server per world directory. Heartbeat
+  every 5 s; a lock older than 15 s is stale and may be taken over (logged). A holder
+  that lost its lock stops saving (X03, SL75-SL79).
+- The G2 `save.json` is migrated once (into the split files) and kept untouched as a
+  backup. A broken G2 save refuses to start and nothing is written (X09, X10).
+- A player file without a world file refuses to start (X11).
+
 ## Persisted world state (save v2)
 - `resources[node_id] = {"remaining", "regrow_at"}` (unix seconds). No entry = full node.
 - Regrowth uses real-world time (`wall_clock`), so a tree depleted before quitting is a

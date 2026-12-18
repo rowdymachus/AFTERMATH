@@ -53,6 +53,19 @@ func _clean_dir() -> void:
 		d.remove(f)
 
 
+## Test setup only: start the next load from this state. Written as a G2 save.json into
+## an empty directory, so it also goes through the G2 -> split migration on load.
+func _seed(s: Dictionary) -> void:
+	_clean_dir()
+	check_setup(LocalSaveBackend.new(SAVE_DIR).save(s)["ok"])
+
+
+func check_setup(ok: bool) -> void:
+	if not ok:
+		print("  SETUP FAILED")
+		failures.append("setup")
+
+
 func _load_main() -> Node:
 	var main: Node = load("res://scenes/main.tscn").instantiate()
 	main.save_dir = SAVE_DIR
@@ -191,7 +204,7 @@ func _run() -> void:
 	var expected := JSON.stringify(world.session.save["inventory"])
 	main.queue_free()               # quit: WorldAdapter saves on exit
 	await _frames(2)
-	check(FileAccess.file_exists(SAVE_DIR.path_join("save.json")), "save file written on quit")
+	check(FileAccess.file_exists(SAVE_DIR.path_join("world.json")) and FileAccess.file_exists(SAVE_DIR.path_join("player_local.json")), "save files written on quit (world + player)")
 
 	var main2: Node = await _load_main()
 	var w2: WorldAdapter = main2.world
@@ -217,7 +230,7 @@ func _run() -> void:
 	var s := SaveSchema.create_template()
 	SaveSchema.normalize(s, 1)
 	InventoryRules.add(s["inventory"], "plank", 12)
-	LocalSaveBackend.new(SAVE_DIR).save(s)
+	_seed(s)
 	var main3: Node = await _load_main()
 	var w3: WorldAdapter = main3.world
 	await _stand(main3, Vector3(0, 0, -8), Vector3(0.3, 0, -11.2))
@@ -271,17 +284,17 @@ func _run() -> void:
 	await _frames(2)
 
 	# corrupt save: the game must refuse to start and leave the file alone
-	var f := FileAccess.open(SAVE_DIR.path_join("save.json"), FileAccess.WRITE)
+	var f := FileAccess.open(SAVE_DIR.path_join("world.json"), FileAccess.WRITE)
 	f.store_string("{broken")
 	f.close()
-	var f2 := FileAccess.open(SAVE_DIR.path_join("save.json.bak"), FileAccess.WRITE)
+	var f2 := FileAccess.open(SAVE_DIR.path_join("world.json.bak"), FileAccess.WRITE)
 	f2.store_string("")
 	f2.close()
 	var main5: Node = await _load_main()
 	check(not main5.started, "unusable saves: game does not start")
 	main5.queue_free()
 	await _frames(2)
-	check(FileAccess.get_file_as_string(SAVE_DIR.path_join("save.json")) == "{broken", "broken save not overwritten on exit")
+	check(FileAccess.get_file_as_string(SAVE_DIR.path_join("world.json")) == "{broken", "broken save not overwritten on exit")
 
 	# --- added after the audit of 1af1c7c (IDs SL53+; SL01-SL52 unchanged) ---
 	_clean_dir()
@@ -298,7 +311,7 @@ func _run() -> void:
 	var s7 := SaveSchema.create_template()
 	SaveSchema.normalize(s7, now)
 	s7["resources"]["oak_1"] = {"remaining": 0, "regrow_at": now + 100}
-	LocalSaveBackend.new(SAVE_DIR).save(s7)
+	_seed(s7)
 	var m7: Node = await _load_main()
 	check(m7.get_node("oak_1").scale.y < 0.5, "depleted tree loads as a stump")
 	m7.world.session.wall_clock = func() -> int: return now + 101 # time passes (injected clock)
@@ -341,7 +354,7 @@ func _run() -> void:
 	var s9 := SaveSchema.create_template()
 	SaveSchema.normalize(s9, 1)
 	InventoryRules.add(s9["inventory"], "plank", 4)
-	LocalSaveBackend.new(SAVE_DIR).save(s9)
+	_seed(s9)
 	var m9: Node = await _load_main()
 	var p9: PlayerController = m9.player
 	var w9: WorldAdapter = m9.world
@@ -379,6 +392,27 @@ func _run() -> void:
 	p9.update_preview()
 	check(not p9.ghost.visible, "ghost hidden outside build mode")
 	m9.queue_free()
+	await _frames(2)
+
+	# G3.0 save split in the real game: migration, two games on one world, lock release
+	var s10 := SaveSchema.create_template()
+	SaveSchema.normalize(s10, 1)
+	InventoryRules.add(s10["inventory"], "plank", 4)
+	_seed(s10)
+	var m10: Node = await _load_main()
+	check(m10.started and InventoryRules.count(m10.world.session.save["inventory"], "plank") == 4, "G2 save.json migrated on load")
+	check(FileAccess.file_exists(SAVE_DIR.path_join("world.json")) and FileAccess.file_exists(SAVE_DIR.path_join("player_local.json")), "split files written by the migration")
+	var m11: Node = await _load_main() # a second game on the same world while the first runs
+	check(not m11.started and "another game" in m11.world.load_error, "second game on the same world refused (%s)" % m11.world.load_error)
+	m11.queue_free()
+	await _frames(2)
+	check(FileAccess.file_exists(SAVE_DIR.path_join("world.lock")), "the refused game did not remove the first game's lock")
+	m10.queue_free()
+	await _frames(2)
+	check(not FileAccess.file_exists(SAVE_DIR.path_join("world.lock")), "lock released when the game closes")
+	var m12: Node = await _load_main()
+	check(m12.started, "the world opens again after the first game closed")
+	m12.queue_free()
 	await _frames(2)
 
 	_clean_dir()

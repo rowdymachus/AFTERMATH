@@ -27,7 +27,8 @@ const RAY_TOP := 60.0
 const RAY_BOTTOM := -60.0
 
 var session: GameSession
-var backend: LocalSaveBackend
+var backend: SplitSaveStore
+var _heartbeat_left := SplitSaveStore.LOCK_HEARTBEAT_SECONDS
 var player: Node3D
 var load_error := ""
 var _walls: Dictionary = {}     ## edge key -> StaticBody3D
@@ -44,12 +45,21 @@ signal movement_corrected(from: Vector3, to: Vector3)
 ## not start the game (and nothing will be written over the existing files).
 func start(save_dir: String, player_node: Node3D) -> bool:
 	player = player_node
-	backend = LocalSaveBackend.new(save_dir)
-	var loaded := backend.load_save(int(Time.get_unix_time_from_system()))
+	var now := int(Time.get_unix_time_from_system())
+	backend = SplitSaveStore.new(save_dir)
+	var lock := backend.acquire_lock("game_%d_%d" % [OS.get_process_id(), Time.get_ticks_usec()], now)
+	if not lock["ok"]:
+		load_error = "this world is open in another game (%s)" % lock["reason"]
+		message.emit("Save could not be loaded: %s. Nothing was overwritten." % load_error)
+		return false
+	if lock.get("took_over", false):
+		print("[save] took over a stale world lock (a previous game did not close cleanly)")
+	var loaded := backend.load_save(now)
 	for note in loaded["notes"]:
 		print("[save] ", note)
 	if not loaded["ok"]:
 		load_error = loaded["reason"]
+		backend.release_lock()
 		message.emit("Save could not be loaded: %s. Nothing was overwritten." % load_error)
 		return false
 	session = GameSession.new(loaded["data"])
@@ -161,6 +171,11 @@ func _process(delta: float) -> void:
 		_node_refresh_left = NODE_REFRESH_SECONDS
 		for node_id in session.nodes:
 			_show_node_state(node_id)
+	_heartbeat_left -= delta
+	if _heartbeat_left <= 0.0:
+		_heartbeat_left = SplitSaveStore.LOCK_HEARTBEAT_SECONDS
+		if not backend.heartbeat(int(Time.get_unix_time_from_system())):
+			push_error("[save] lost the world lock: another game took this world over; saving stopped")
 	_autosave_left -= delta
 	if _autosave_left <= 0.0:
 		_autosave_left = AUTOSAVE_SECONDS
@@ -173,6 +188,8 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST or what == NOTIFICATION_EXIT_TREE:
 		if session != null and session.dirty:
 			save_now()
+		if what == NOTIFICATION_EXIT_TREE and backend != null and load_error == "":
+			backend.release_lock()
 
 
 # ---------------------------------------------------------------- world queries (trusted)

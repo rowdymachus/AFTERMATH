@@ -28,3 +28,21 @@ Not covered and not claimed:
   on every platform. The previous save is still in .bak.
 - Disk full mid-write is simulated only as a failed open/read-back, not reproduced.
 - Windows behaviour of rename/copy: pending the owner-machine run (WINDOWS_CHECK.md).
+
+## G3.0 split save (SplitSaveStore) - tests/unit/test_split_save_store.gd
+
+Setup: committed state A = 8 planks, 0 walls; the failing save writes state B = 4 planks,
+1 wall. A wall costs 4 planks, so planks + 4 x walls must stay 8 (no dupe, no loss).
+
+| # | Failure point | Files left right after | Next load | Conserved |
+| --- | --- | --- | --- | --- |
+| X07 | crash while writing the journal (half journal.json.tmp) | old world, old player, tmp | A (tmp ignored) | yes |
+| X04 | crash right after the journal commit | old world, old player, journal | B (replayed) | yes |
+| X05 | crash after world file, before player file | NEW world (1 wall), OLD player (8 planks) = a dupe on disk, + journal | B (replayed) | yes |
+| X06 | crash after both files, before journal removal | new world, new player, journal | B (replay is idempotent) | yes |
+| X08 | journal.json damaged from outside | files of A, broken journal | A; journal moved to .corrupt-<t>, never applied in part | yes |
+| X12 | invalid data | unchanged | A; no journal written | yes |
+
+Every per-file write inside the journal still uses the LocalSaveBackend rules above (M01-M11).
+Planted-bug check: with the journal replay removed, X05 loads "8 planks, 1 walls" (a dupe)
+and fails. Same limits as above: simulated crashes, no fsync guarantee, no Windows run yet.
