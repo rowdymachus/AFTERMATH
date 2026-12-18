@@ -16,6 +16,25 @@ const SPAWN := Vector3(0, 0, -2)
 
 
 func _ready() -> void:
+	# Process role (G3 boundary). "--server": authoritative server only, no scene.
+	# "--client": networked client, never touches world files. Default: the G2
+	# single-process game ("standalone"), kept until the networked client replaces it.
+	var args := OS.get_cmdline_user_args()
+	if "--server" in args:
+		var srv := ServerMain.new()
+		srv.name = "Server"
+		get_parent().add_child.call_deferred(srv)
+		queue_free()
+		return
+	if "--client" in args:
+		var cli := ClientMain.new()
+		cli.name = "Client"
+		get_parent().add_child.call_deferred(cli)
+		queue_free()
+		return
+	if not StoreAuthority.claim("standalone"):
+		print("[main] refused: process role is already '%s'" % StoreAuthority.role())
+		return
 	_environment()
 	_ground()
 	world = WorldAdapter.new()

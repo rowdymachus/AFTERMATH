@@ -53,8 +53,10 @@ MovementRules M4 core (M1-M15 adapted, SL56-SL60 in the scene).
 Separate Server Process (draft)". Owner adopted the recommendations provisionally on
 2026-12-18. G3.0 step 1 done: save split + journal + world lock (SplitSaveStore).
 Step 2 done: protocol v0 module (pure validation, PeerGuard).
-Next G3.0 steps: headless server mode, client connection over ENet loopback, then the
-slice loop over the network with bot clients.)
+Step 3 done: process roles + authoritative server mode (StoreAuthority, ServerMain,
+ClientMain), tests/server_boundary.sh.
+Next G3.0 steps: transport-composition tests (ordered channel, byte cap, bounded logs),
+then hello/welcome-only loopback over ENet; gameplay intents only after that passes.)
 A genuinely separate headless Godot process plus a protocol. `GameSession` moves there;
 the client sends the same intents over the wire. Backend choice is made here.
 

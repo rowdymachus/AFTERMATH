@@ -5,6 +5,7 @@ extends SceneTree
 
 
 func _init() -> void:
+	StoreAuthority._set_role_for_tests("server") # store tests need the server role; boundary tests switch it
 	var result := TestRunner.run_all()
 	print(result["text"])
 	quit(0 if result["failed"] == 0 else 1)

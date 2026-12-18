@@ -26,6 +26,7 @@ func _now() -> int:
 
 
 func _initialize() -> void:
+	StoreAuthority.claim("server") # each contender plays a server process
 	var a := OS.get_cmdline_user_args()
 	match a[0]:
 		"hostid":

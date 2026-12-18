@@ -44,9 +44,18 @@ var holder := ""            ## display name of the lock holder (set by acquire_l
 var crash_after := ""
 
 
+## False when this process may not open world stores (a client): every call refuses
+## and nothing on disk is created, read for writing or changed.
+var allowed := false
+
+
 func _init(directory: String, p_player_id: String = "local") -> void:
 	dir_path = directory
 	player_id = p_player_id
+	allowed = StoreAuthority.may_open_store()
+	if not allowed:
+		push_error("SplitSaveStore: refused in process role '%s' (only the server opens worlds)" % StoreAuthority.role())
+		return
 	DirAccess.make_dir_recursive_absolute(dir_path)
 
 
@@ -182,6 +191,8 @@ func _still_a_writer(info: Dictionary) -> String:
 
 ## Returns {"ok", "reason", "took_over"}.
 func acquire_lock(p_holder: String, now: int) -> Dictionary:
+	if not allowed:
+		return {"ok": false, "reason": "NotServer", "why": "NotServer"}
 	if holds_lock():
 		return {"ok": true, "reason": "", "took_over": false}
 	var took_over := false
@@ -250,6 +261,8 @@ func release_lock() -> void:
 ## Manual recovery only (never called by the game): a person who has closed every game
 ## using this world breaks the lock. The old lock directory is kept aside.
 static func force_unlock(dir: String, confirm: String) -> Dictionary:
+	if not StoreAuthority.may_open_store():
+		return {"ok": false, "reason": "NotServer"}
 	if confirm != FORCE_PHRASE:
 		return {"ok": false, "reason": "confirmation phrase required: \"%s\"" % FORCE_PHRASE}
 	var moved := []
@@ -326,6 +339,8 @@ static func join(world: Dictionary, player: Dictionary) -> Dictionary:
 
 ## Returns {"ok", "reason"}. Refuses without the lock or for invalid data.
 func save(combined: Dictionary, now: int = -1) -> Dictionary:
+	if not allowed:
+		return {"ok": false, "reason": "NotServer"}
 	if now < 0:
 		now = int(Time.get_unix_time_from_system())
 	if not holds_lock():
@@ -440,6 +455,8 @@ func read_journal() -> Dictionary:
 ## Read-only report of every file in the world directory, for a person deciding how to
 ## recover (docs/SAVE_RECOVERY.md). Changes nothing.
 func diagnose() -> Dictionary:
+	if not allowed:
+		return {"dir": dir_path, "files": {}, "journal": "not available: NotServer"}
 	var report := {"dir": dir_path, "files": {}, "journal": "none"}
 	for f in DirAccess.get_files_at(dir_path):
 		var text := FileAccess.get_file_as_string(_p(f))
@@ -459,6 +476,8 @@ func load_save(now: int) -> Dictionary:
 	var source := "files"
 	var fail := func(reason: String) -> Dictionary:
 		return {"ok": false, "data": null, "source": "", "notes": notes, "reason": reason}
+	if not allowed:
+		return fail.call("NotServer")
 	if not holds_lock():
 		return fail.call("no lock: another process may own this world")
 

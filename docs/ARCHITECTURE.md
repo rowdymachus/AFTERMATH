@@ -37,6 +37,21 @@ Invariants for every action:
 - Single-player: this is an architecture boundary, not security. A local player can
   edit the process or the save file.
 
+## Process roles and the server boundary (G3.0) - StoreAuthority, ServerMain, ClientMain
+- Each process claims one role at startup and cannot change it: `server`
+  (`-- --server --world <abs dir>`), `client` (`-- --client`), or `standalone` (default:
+  the G2 single-process game, kept until the networked client replaces it).
+- Only `server` and `standalone` may open a world store. In a client process
+  SplitSaveStore is inert: nothing created on disk, every call answers NotServer (B02).
+- ClientMain and future scripts/net/client* contain no reference to the store, backend,
+  session, world adapter or file access (scanned by B03).
+- ServerMain opens one world for its lifetime: lock -> load -> (first save of a new world)
+  -> heartbeat -> orderly stop (save if dirty, release). Exit codes: 0 stop, 2 owned by a
+  live process, 3 load refused (nothing written), 4 bad args, 5 lost the lock.
+- Separate-process evidence: tests/server_boundary.sh (Linux): server opens + owns,
+  client leaves the world tree byte-identical, second server refused and changes
+  nothing, orderly stop releases, restart reloads, kill -9 -> next server takes over.
+
 ## Network protocol v0 (G3.0) - scripts/rules/protocol.gd (pure; no sockets yet)
 - One JSON object per packet with "v" (=1) and "type". JSON: safe to parse (no object
   decoding), easy to log/fuzz. Client packets over 2 KB are dropped unread.

@@ -30,6 +30,7 @@ server (G3); it is not anti-cheat.
 - Save tests write only under `user://test_saves/` and remove their own folders.
 - **Headless:** `godot --headless --path . -s res://tests/cli.gd` (exit code 0 = all passed).
 - **Slice (real scene + physics):** `godot --headless --path . -s res://tests/slice_cli.gd`.
+- **Server boundary (real processes):** `tests/server_boundary.sh <path to godot>`.
 - **Lock race (real processes):** `tests/lock_race.sh <path to godot> 8` (Linux/macOS shell).
 
 ## Playing the slice
