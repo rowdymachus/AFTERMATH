@@ -59,10 +59,12 @@ Invariants for every action:
   so a crash can never leave the world from one save and the player from another
   (tests X04-X08; conservation check planks + 4 x walls).
 - `world.lock/` (a directory; creating it is atomic) with owner.json {name, token,
-  generation, heartbeat}: one game/server per world directory. Heartbeat every 5 s; no
-  heartbeat for 15 s = stale, taken over by an atomic rename (old lock kept aside).
-  Every save takes `world.commit/` (also a directory) and re-checks ownership inside it
-  and before each file. Residual and recovery: docs/SAVE_RECOVERY.md.
+  generation, host, pid, heartbeat}: one game/server per world directory. Taken over ONLY
+  if the owner process no longer exists on this machine, under a takeover mutex that
+  re-checks the owner; a live (even frozen), foreign or unreadable owner is never
+  displaced (manual force_unlock). Heartbeat is informational. Every save takes
+  `world.commit/` and re-checks ownership inside it and before each file.
+  Guarantees, limits, recovery: docs/SAVE_RECOVERY.md; real-process tests: tests/lock_race.sh.
 - A journal that exists but cannot be proven intact (SHA-256, version, valid documents)
   FAILS CLOSED: nothing changes, the world does not open (X08: 21 cases).
 - The G2 `save.json` is migrated once (into the split files) and kept untouched as a

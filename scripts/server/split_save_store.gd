@@ -34,7 +34,6 @@ const JOURNAL_VERSION := 2
 const JOURNAL_TMP := "journal.json.tmp"
 const LEGACY_BASE := "save"
 const WORLD_BASE := "world"
-const LOCK_STALE_SECONDS := 15   ## no heartbeat this long = holder presumed dead
 const LOCK_HEARTBEAT_SECONDS := 5.0
 
 var dir_path: String
@@ -60,30 +59,67 @@ func _player_base() -> String:
 
 
 # ---------------------------------------------------------------- lock
-# Single writer per world directory, built only from operations the OS makes atomic:
-#   * acquire = make_dir("world.lock"): exactly one process can create it, even when
-#     several try at the same instant (tested with real processes, lock_race_cli.gd)
-#   * owner.json inside it names the holder by a random token + generation number
-#   * stale takeover (no heartbeat for LOCK_STALE_SECONDS) = rename the whole directory
-#     aside (only one renamer can succeed), then make_dir again
-#   * every save takes a short commit mutex (make_dir "world.commit"), re-checks
-#     ownership inside it, and re-checks again before EACH file write; a holder that
-#     lost the lock (paused, then taken over) is refused at every one of those points
-# Residual, documented (docs/SAVE_RECOVERY.md): a process frozen for more than
-# COMMIT_STALE_SECONDS in the middle of ONE file write, whose commit mutex is then
-# broken, can finish that single write after resuming. Plain files cannot fence that;
-# it needs storage that checks the token (a G4+ server/database question).
-# PIDs are recorded for people reading the file but never used for decisions
-# (PID reuse would make them unreliable).
+# Single writer per world directory (review 2026-12-18: no takeover of an owner that
+# may still be alive). Built from:
+#   * acquire = make_dir("world.lock"): exactly one creator wins, even when several
+#     processes try at the same instant (tests/lock_race.sh, real processes)
+#   * owner.json inside it: random token, generation, host id, pid, heartbeat
+#   * an existing lock is taken over ONLY when its owner process is proven gone on this
+#     same machine (a dead process cannot write), and only under a takeover mutex that
+#     re-checks the owner, so a live lock that just replaced the dead one is never moved. Owner alive (even frozen), on another
+#     machine, unreadable, or liveness unknown -> REFUSE; a person recovers by hand
+#     (docs/SAVE_RECOVERY.md, force_unlock). Heartbeat times are shown, never decide.
+#   * every save takes a commit mutex (make_dir "world.commit"), same rule: broken only
+#     if its writer process is gone; ownership is re-checked inside it and before each file
+# PID reuse can only make a dead owner look alive -> refusal (safe direction).
 
 const LOCK_DIR := "world.lock"
 const LOCK_OWNER := "owner.json"
 const COMMIT_DIR := "world.commit"
+## Held for the few milliseconds of a dead-owner takeover. A process that dies while
+## holding it leaves it behind: then no automatic takeover happens (fail closed) until a
+## person runs force_unlock.
+const TAKEOVER_DIR := "world.lock.takeover"
 const GENERATION_FILE := "lock.generation"
-const COMMIT_STALE_SECONDS := 60
+const FORCE_PHRASE := "I closed every game using this world"
 
 var token := ""
 var generation := 0
+## Is a process on THIS machine still running? Injectable for unit tests (they run every
+## "process" inside one real process); the default asks the OS. Unknown -> true.
+var is_alive: Callable = SplitSaveStore.process_alive
+## Test hook: called inside _apply right before the given file is written ("world" /
+## "player_<id>") - lets a test freeze a writer in the middle of a save.
+var before_file_write: Callable = Callable()
+
+
+static func host_id() -> String:
+	var id := OS.get_unique_id()
+	if id == "":
+		id = OS.get_environment("COMPUTERNAME") + OS.get_environment("HOSTNAME")
+	return id if id != "" else "unknown-host"
+
+
+## True if the process exists, or if that cannot be determined (fail closed).
+static func process_alive(pid: int) -> bool:
+	if pid <= 0:
+		return true
+	if pid == OS.get_process_id():
+		return true
+	match OS.get_name():
+		"Linux", "FreeBSD", "NetBSD", "OpenBSD", "BSD":
+			if DirAccess.dir_exists_absolute("/proc/self"):
+				return DirAccess.dir_exists_absolute("/proc/%d" % pid)
+			return OS.execute("ps", ["-p", str(pid)]) == 0
+		"macOS":
+			return OS.execute("ps", ["-p", str(pid)]) == 0
+		"Windows":
+			var out: Array = []
+			var code := OS.execute("tasklist", ["/FI", "PID eq %d" % pid, "/NH", "/FO", "CSV"], out)
+			if code != 0 or out.is_empty():
+				return true
+			return ("\"%d\"" % pid) in str(out[0])
+	return true
 
 
 static func _random_hex(n: int) -> String:
@@ -113,6 +149,17 @@ func _write_json(path: String, d: Dictionary) -> bool:
 	return true
 
 
+## Can the writer recorded in `info` still write? "" = it is proven gone, else why not.
+func _still_a_writer(info: Dictionary) -> String:
+	if info.is_empty() or info.has("unreadable"):
+		return "OwnerUnknown"   # mid-creation or damaged: never guess
+	if str(info.get("host", "")) != host_id():
+		return "OtherMachine"
+	if is_alive.call(int(info.get("pid", 0))):
+		return "Alive"
+	return ""
+
+
 ## Returns {"ok", "reason", "took_over"}.
 func acquire_lock(p_holder: String, now: int) -> Dictionary:
 	if holds_lock():
@@ -120,18 +167,26 @@ func acquire_lock(p_holder: String, now: int) -> Dictionary:
 	var took_over := false
 	if DirAccess.make_dir_absolute(_p(LOCK_DIR)) != OK:
 		var owner := _read_json(_owner_path())
-		var age: int
-		if owner.is_empty() or owner.has("unreadable"):
-			# created but owner not written yet (or damaged): judge by the directory's age
-			age = int(Time.get_unix_time_from_system()) - int(FileAccess.get_modified_time(_p(LOCK_DIR)))
-		else:
-			age = now - int(owner.get("heartbeat", 0))
-		if age < LOCK_STALE_SECONDS:
-			return {"ok": false, "reason": "LockedByOther", "holder": owner.get("name", "?"), "age": age}
-		var aside := "%s.stale-%d-%s" % [LOCK_DIR, now, _random_hex(4)]
-		if DirAccess.rename_absolute(_p(LOCK_DIR), _p(aside)) != OK:
-			return {"ok": false, "reason": "LockRace"}
-		if DirAccess.make_dir_absolute(_p(LOCK_DIR)) != OK:
+		var why := _still_a_writer(owner)
+		if why != "":
+			return {"ok": false, "reason": "LockedByOther", "why": why, "holder": owner.get("name", "?"),
+				"heartbeat_age": now - int(owner.get("heartbeat", now))}
+		# Taking over a dead owner's lock. Only one process may do this at a time
+		# (make_dir again), and the owner is judged AGAIN under that mutex: between the
+		# first look and now another process may already have replaced the dead lock
+		# with its own live one (found by tests/lock_race.sh: two winners without this).
+		if DirAccess.make_dir_absolute(_p(TAKEOVER_DIR)) != OK:
+			return {"ok": false, "reason": "LockRace", "why": "TakeoverInProgress"}
+		var again := _read_json(_owner_path())
+		var why2 := _still_a_writer(again) if DirAccess.dir_exists_absolute(_p(LOCK_DIR)) else "Gone"
+		if why2 != "" or again.get("token") != owner.get("token"):
+			DirAccess.remove_absolute(_p(TAKEOVER_DIR))
+			return {"ok": false, "reason": "LockRace", "why": "OwnerChanged"}
+		var aside := "%s.dead-%d-%s" % [LOCK_DIR, now, _random_hex(4)]
+		var moved := DirAccess.rename_absolute(_p(LOCK_DIR), _p(aside)) == OK
+		var made := moved and DirAccess.make_dir_absolute(_p(LOCK_DIR)) == OK
+		DirAccess.remove_absolute(_p(TAKEOVER_DIR))
+		if not made:
 			return {"ok": false, "reason": "LockRace"}
 		took_over = true
 	token = _random_hex(16)
@@ -148,7 +203,7 @@ func acquire_lock(p_holder: String, now: int) -> Dictionary:
 
 func _write_owner(now: int) -> bool:
 	return _write_json(_owner_path(), {"name": holder, "token": token, "generation": generation,
-		"pid": OS.get_process_id(), "heartbeat": now})
+		"host": host_id(), "pid": OS.get_process_id(), "heartbeat": now})
 
 
 func holds_lock() -> bool:
@@ -160,7 +215,7 @@ func holds_lock() -> bool:
 
 func heartbeat(now: int) -> bool:
 	if not holds_lock():
-		return false # lost the lock (taken over): stop writing
+		return false
 	return _write_owner(now)
 
 
@@ -172,20 +227,34 @@ func release_lock() -> void:
 	holder = ""
 
 
+## Manual recovery only (never called by the game): a person who has closed every game
+## using this world breaks the lock. The old lock directory is kept aside.
+static func force_unlock(dir: String, confirm: String) -> Dictionary:
+	if confirm != FORCE_PHRASE:
+		return {"ok": false, "reason": "confirmation phrase required: \"%s\"" % FORCE_PHRASE}
+	var moved := []
+	for d in [LOCK_DIR, COMMIT_DIR, TAKEOVER_DIR]:
+		var path := dir.path_join(d)
+		if DirAccess.dir_exists_absolute(path):
+			var aside := "%s.forced-%d" % [d, int(Time.get_unix_time_from_system())]
+			if DirAccess.rename_absolute(path, dir.path_join(aside)) != OK:
+				return {"ok": false, "reason": "could not move %s" % d}
+			moved.append(aside)
+	return {"ok": true, "reason": "", "moved": moved}
+
+
 ## Short mutex around one commit. Returns "" or a refusal reason.
 func _enter_commit(now: int) -> String:
 	if DirAccess.make_dir_absolute(_p(COMMIT_DIR)) != OK:
 		var info := _read_json(_p(COMMIT_DIR).path_join("by.json"))
-		var started := int(info.get("started", 0))
-		if info.is_empty() or now - started < COMMIT_STALE_SECONDS:
-			if info.is_empty() and int(Time.get_unix_time_from_system()) - int(FileAccess.get_modified_time(_p(COMMIT_DIR))) >= COMMIT_STALE_SECONDS:
-				pass # an old, empty commit directory from a crash: fall through to break it
-			else:
-				return "Busy: a save from %s is still being written" % str(info.get("name", "another game"))
-		var aside := "%s.stale-%d-%s" % [COMMIT_DIR, now, _random_hex(4)]
+		var why := _still_a_writer(info)
+		if why != "":
+			return "Busy: a save from %s is still being written (%s)" % [str(info.get("name", "another game")), why]
+		var aside := "%s.dead-%d-%s" % [COMMIT_DIR, now, _random_hex(4)]
 		if DirAccess.rename_absolute(_p(COMMIT_DIR), _p(aside)) != OK or DirAccess.make_dir_absolute(_p(COMMIT_DIR)) != OK:
 			return "CommitRace"
-	_write_json(_p(COMMIT_DIR).path_join("by.json"), {"name": holder, "token": token, "started": now})
+	_write_json(_p(COMMIT_DIR).path_join("by.json"), {"name": holder, "token": token, "host": host_id(),
+		"pid": OS.get_process_id(), "started": now})
 	if not holds_lock():
 		_leave_commit()
 		return "no lock: another process took over this world"
@@ -291,13 +360,15 @@ func _commit(files: Dictionary) -> Dictionary:
 
 func _apply(files: Dictionary, allow_crash: bool) -> Dictionary:
 	# world first, then players (fixed order so the crash hooks mean the same every time)
-	var order: Array = [WORLD_BASE]
+	var order: Array = [WORLD_BASE] if files.has(WORLD_BASE) else []
 	for base in files:
 		if base != WORLD_BASE:
 			order.append(base)
 	for base in order:
 		if not holds_lock():
 			return {"ok": false, "reason": "lost the lock during the save; stopped before %s" % base}
+		if before_file_write.is_valid():
+			before_file_write.call(base)
 		var r := LocalSaveBackend.new(dir_path, base).save(files[base])
 		if not r["ok"]:
 			return {"ok": false, "reason": "%s: %s" % [base, r["reason"]]}

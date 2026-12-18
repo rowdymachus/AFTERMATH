@@ -45,10 +45,17 @@ Setup: committed state A = 8 planks, 0 walls; the failing save writes state B = 
 | X14 | a frozen holder's commit mutex | lock stale, commit young | Busy until the mutex is 60 s old, then B; the resumed old holder is refused | yes |
 | X12 | invalid data | unchanged | A; no journal written | yes |
 
-Lock tests: X03 (paused holder resumes after takeover: heartbeat, save and load all
-refused), X15 (owner file replaced: refused without overwriting the other owner),
-tests/lock_race.sh (8 real processes on a free lock and on a stale lock: exactly one wins
-each time; a planted non-atomic acquire let 8 and 4 win and the script failed).
+Lock tests (no takeover of a live owner, review 2026-12-18):
+- X03 an alive holder is never taken over, even with a day-old heartbeat; only after its
+  process is gone; the old token is then refused everywhere. X14 owner frozen INSIDE the
+  save (between world and player file): takeover, save and load by another writer all
+  refused; the owner's save completes. X15 replaced owner file. X16 force_unlock needs the
+  phrase. X17 unknown or foreign owner never taken over.
+- tests/lock_race.sh (real processes): free lock 8 racing -> 1 winner; dead owner 8 racing
+  -> 1 winner; SIGSTOP-frozen owner -> 0 of 16 attempts win; writer frozen 8 s mid-save ->
+  0 winners during the freeze, and after it died the next owner loaded its complete save.
+  Without the takeover re-check this harness produced 2 winners (fixed). A planted
+  non-atomic acquire let 8 win.
 
 **Scope of these results:** simulated process crashes (hooks) and real concurrent
 processes on Linux. NOT power-loss durability (no fsync), NOT Windows (pending), NOT a

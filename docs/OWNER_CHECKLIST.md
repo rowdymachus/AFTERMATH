@@ -13,7 +13,7 @@ Nothing here has been run on the owner's PC yet. Results go in Notion as
    (Optional: `certutil -hashfile <path to Godot_v4.8-stable_win64.exe.zip> SHA512`,
    compare with docs/WINDOWS_CHECK.md.)
 3. **Tests:** open `tests/TestRunner.tscn`, press **F6**. Expect
-   `AFTERMATH tests: 131 passed, 0 failed (10 files)` in the Output panel.
+   `AFTERMATH tests: 133 passed, 0 failed (10 files)` in the Output panel.
    Copy the last lines if anything fails.
 4. **Play once:** press **F5**. (Actions are refused for the first 1.5 s after start.)
    - Walk to the grey rack, look at it, **E** (axe).
@@ -36,6 +36,9 @@ Nothing here has been run on the owner's PC yet. Results go in Notion as
      while playing).
    - Start the game a second time while the first is still open: the second one must
      say the world is open in another game and not start.
+   - End the game with Task Manager (End task) instead of closing it, then start it
+     again: it must open the world normally (a dead game's lock is taken over) and the
+     pack must be as of the last save. This checks the Windows process check (tasklist).
 5. **Stop at the first failure** and keep the Output panel text and the save folder
    (%APPDATA%\Godot\app_userdata\AFTERMATH\saves). Don't change anything to make it pass.
    - The line under "Pack" should always say what E / X / click would do right now.

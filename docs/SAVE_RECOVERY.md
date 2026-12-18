@@ -22,28 +22,39 @@ committed save or duplicate items.
 
 ## "Busy: a save from ... is still being written"
 
-A `world.commit/` directory exists from a save that did not finish (a crashed or frozen
-game). It is taken over automatically once it is older than 60 s. Wait a minute and try
-again. If the other game is still running, close it first.
+A `world.commit/` directory exists from another writer whose process is still running
+(or cannot be checked). Close the other game. A commit directory left by a process that
+no longer exists is cleared automatically by the next lock holder.
 
-## "this world is open in another game"
+## "this world is open in another game" (LockedByOther)
 
-`world.lock/owner.json` has a heartbeat younger than 15 s. Close the other game. A
-crashed game's lock goes stale after 15 s and is taken over automatically (the old lock
-directory is kept as `world.lock.stale-<time>-<id>`).
+`world.lock/owner.json` names a process that is still running on this machine (even if
+frozen), a process on another machine, or cannot be read. The game never takes over such
+a lock. Close the other game. If you are sure nothing is using the world (for example the
+owner process shows as running only because its PID was reused by something else, or the
+lock came from another computer through a shared folder):
+
+`SplitSaveStore.force_unlock(<world dir>, "I closed every game using this world")`
+
+moves `world.lock/`, `world.commit/` and `world.lock.takeover/` aside (kept, not deleted).
+A lock whose owner process no longer exists on this machine is taken over automatically
+(old lock kept as `world.lock.dead-<time>-<id>`).
 
 ## What the lock does and does not guarantee
 
-Guaranteed (tested, including 8 real processes racing):
-- Only one process can acquire a free lock, and only one can take over a stale lock
-  (directory creation and rename are atomic in the OS).
-- A holder that lost the lock (paused, then taken over) is refused at its next
-  heartbeat, at the start of every save, inside the commit mutex, and before each file.
-Not guaranteed (residual):
-- A process frozen for more than 60 s **in the middle of writing one file**, whose
-  commit mutex is then broken by a new holder, can finish that single file write after
-  it resumes. Plain files cannot reject a write from a stale holder; that needs storage
-  that checks a fencing token (a later server/database decision).
-- Power loss: no fsync or directory sync, so the last save before a power cut may be
-  lost. Recovery covers process crashes.
-- Windows: not yet verified (owner checklist).
+Guaranteed (tested with real processes on Linux, tests/lock_race.sh):
+- Only one process can acquire a free lock (8 racing: 1 winner).
+- A lock is taken over only when its owner process no longer exists on this machine, and
+  only one process can do that takeover (8 racing on a dead owner: 1 winner). The first
+  version without the takeover re-check produced TWO winners in this test; fixed.
+- A live owner is never displaced, however long it is frozen (SIGSTOP: 16 attempts, 0
+  winners) - including when frozen inside a save between the world and player files (0
+  winners during an 8 s freeze; after the writer died, the next owner loaded its complete
+  save).
+- A holder whose token/generation no longer matches is refused at heartbeat, at every
+  save, inside the commit mutex and before each file.
+Not guaranteed / not verified:
+- Windows: the liveness check uses `tasklist`; not yet run on Windows (owner checklist).
+- PID reuse can make a dead owner look alive -> the game refuses (safe) -> force_unlock.
+- A lock from another machine (shared folder) is never judged -> force_unlock.
+- Power loss: no fsync or directory sync. Recovery covers process crashes.

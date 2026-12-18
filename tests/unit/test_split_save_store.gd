@@ -84,27 +84,26 @@ func test_x02_save_and_load_round_trip() -> bool:
 func test_x03_single_writer_lock() -> bool:
 	var d := _dir()
 	var a := _store(d, "server_a")
-	var b := SplitSaveStore.new(d)
+	var b := SplitSaveStore.new(d)          # real liveness check: a's process (this one) is alive
 	var rb := b.acquire_lock("server_b", NOW + 5)
-	check(not rb["ok"] and rb["reason"] == "LockedByOther", str(rb))
+	check(not rb["ok"] and rb["reason"] == "LockedByOther" and rb["why"] == "Alive", str(rb))
 	check(not b.save(_state(8, 0), NOW + 5)["ok"], "no lock, no save")
 	check(not b.load_save(NOW + 5)["ok"], "no lock, no load")
+	# a frozen holder: no heartbeat for a day. Still alive -> never taken over.
+	var day := b.acquire_lock("server_b", NOW + 86400)
+	check(not day["ok"] and day["why"] == "Alive", "heartbeat age never decides: %s" % str(day))
 	check(a.acquire_lock("server_a", NOW + 6)["ok"], "the holder re-acquiring is a no-op")
 	check(a.heartbeat(NOW + 10), "heartbeat while holding")
-	# a paused server: no heartbeat for LOCK_STALE_SECONDS -> takeover, noted
-	var rt := b.acquire_lock("server_b", NOW + 10 + SplitSaveStore.LOCK_STALE_SECONDS)
+	# a's process is gone (crash): now, and only now, b takes over
+	b.is_alive = func(_pid: int) -> bool: return false
+	var rt := b.acquire_lock("server_b", NOW + 11)
 	check(rt["ok"] and rt["took_over"], str(rt))
 	check(rt["generation"] > a.generation, "takeover gets a newer generation")
-	# the paused server resumes: every write path refuses
-	check(not a.holds_lock(), "old holder no longer holds")
-	check(not a.heartbeat(NOW + 30), "old holder's heartbeat fails")
-	check(not a.save(_state(8, 0), NOW + 30)["ok"], "old holder can no longer save")
-	check(not a.load_save(NOW + 30)["ok"], "old holder can no longer load/replay")
-	check(b.save(_state(4, 1), NOW + 31)["ok"], "new holder saves")
+	check(not a.holds_lock() and not a.heartbeat(NOW + 12), "the old token is no longer valid")
+	check(not a.save(_state(8, 0), NOW + 12)["ok"], "the old token cannot save")
+	check(b.save(_state(4, 1), NOW + 13)["ok"], "new holder saves")
 	b.release_lock()
 	check(not DirAccess.dir_exists_absolute(d.path_join("world.lock")), "released")
-	check(a.acquire_lock("server_a", NOW + 40)["ok"], "free again after release")
-	a.release_lock()
 	_cleanup_all(d)
 	return true
 
@@ -125,11 +124,12 @@ func _crash_row(where: String, expect: String) -> void:
 	check(not st.save(_state(4, 1))["ok"], "%s: crashed save reports failure" % where)
 	# the restarted server: the crashed one never released its lock or commit mutex, so it
 	# can take over only once both are stale
-	var later := NOW + SplitSaveStore.COMMIT_STALE_SECONDS + 1
+	var later := NOW + 1
 	var fresh := SplitSaveStore.new(d)
 	var early := fresh.acquire_lock("server_a2", NOW + 5)
-	check(not early["ok"], "%s: a crashed holder's fresh lock is respected" % where)
-	check(fresh.acquire_lock("server_a2", later)["ok"], "%s: stale lock taken over" % where)
+	check(not early["ok"], "%s: while the crashed holder's process could still exist, its lock is respected" % where)
+	fresh.is_alive = func(_pid: int) -> bool: return false   # the crashed process is gone
+	check(fresh.acquire_lock("server_a2", later)["ok"], "%s: dead holder's lock taken over" % where)
 	var r := fresh.load_save(later)
 	check(r["ok"], "%s: load (%s)" % [where, r["reason"]])
 	check_eq(_summary(r), expect, "%s:" % where)
@@ -222,8 +222,9 @@ func test_x08_damaged_journal_fails_closed_and_changes_nothing() -> bool:
 			var f := FileAccess.open(path, FileAccess.WRITE)
 			f.store_string(damaged)
 			f.close()
-			var later := NOW + SplitSaveStore.COMMIT_STALE_SECONDS + 2
+			var later := NOW + 2
 			var fresh := SplitSaveStore.new(d)
+			fresh.is_alive = func(_pid: int) -> bool: return false
 			check(fresh.acquire_lock("restarted", later)["ok"], "%s/%s: lock" % [where, name])
 			var before := _snapshot(d)
 			var r := fresh.load_save(later)
@@ -242,8 +243,9 @@ func test_x13_intact_journal_with_valid_checksum_still_replays() -> bool:
 	st.crash_after = "world"
 	st.save(_state(4, 1), NOW + 1)
 	check(st.read_journal()["ok"], "the journal written by save is intact")
-	var later := NOW + SplitSaveStore.COMMIT_STALE_SECONDS + 2
+	var later := NOW + 2
 	var fresh := SplitSaveStore.new(d)
+	fresh.is_alive = func(_pid: int) -> bool: return false
 	fresh.acquire_lock("restarted", later)
 	var r := fresh.load_save(later)
 	check_eq(_summary(r), "4 planks, 1 walls")
@@ -252,25 +254,38 @@ func test_x13_intact_journal_with_valid_checksum_still_replays() -> bool:
 	return true
 
 
-func test_x14_commit_mutex_blocks_a_second_writer_and_is_broken_only_when_stale() -> bool:
+func test_x14_owner_frozen_mid_write_cannot_be_taken_over() -> bool:
+	# The review's case: the owner is paused INSIDE the actual file-write path (after the
+	# journal commit and the world file, right before the player file). While it is
+	# paused, another writer tries everything it can. Nothing may land from it, and the
+	# owner's save must complete intact when it resumes.
 	var d := _dir()
 	var a := _store(d, "server_a")
-	a.save(_state(8, 0), NOW)
-	a.crash_after = "journal"            # a holds the commit mutex, as if frozen mid-save
-	a.save(_state(4, 1), NOW + 1)
-	a.crash_after = ""
-	# a new holder after the lock went stale, while a's commit is still young
+	check(a.save(_state(8, 0), NOW)["ok"])
 	var b := SplitSaveStore.new(d)
-	check(b.acquire_lock("server_b", NOW + 1 + SplitSaveStore.LOCK_STALE_SECONDS)["ok"])
-	var busy := b.load_save(NOW + 1 + SplitSaveStore.LOCK_STALE_SECONDS)
-	check(not busy["ok"] and "Busy" in busy["reason"], "young commit mutex is respected: %s" % busy.get("reason"))
-	var later := NOW + 1 + SplitSaveStore.COMMIT_STALE_SECONDS + 1
-	var r := b.load_save(later)
-	check_eq(_summary(r), "4 planks, 1 walls", "after the commit mutex went stale:")
-	# a resumes: refused everywhere
-	check(not a.save(_state(0, 2), later + 1)["ok"], "old holder save refused after resuming")
-	check_eq(_summary(b.load_save(later + 2)), "4 planks, 1 walls", "nothing from the old holder:")
-	b.release_lock()
+	var during := {}
+	a.before_file_write = func(base: String) -> void:
+		if base != "player_local":
+			return
+		# --- a is frozen here, mid-save ---
+		var r := b.acquire_lock("server_b", NOW + 86400)  # a day later: heartbeat long gone
+		during["acquire"] = r
+		during["save"] = b.save(_state(0, 2), NOW + 86400)
+		during["load"] = b.load_save(NOW + 86400)
+		during["files_journal"] = FileAccess.file_exists(d.path_join("journal.json"))
+	var saved := a.save(_state(4, 1), NOW + 1)
+	a.before_file_write = Callable()
+	check(not during["acquire"]["ok"] and during["acquire"]["why"] == "Alive", "takeover while frozen refused: %s" % str(during["acquire"]))
+	check(not during["save"]["ok"] and not during["load"]["ok"], "no save/load by the other writer while frozen")
+	check(during["files_journal"], "the journal was committed when a froze (mid-save)")
+	check(saved["ok"], "a's save completes after resuming (%s)" % saved["reason"])
+	check_eq(_summary(a.load_save(NOW + 2)), "4 planks, 1 walls", "a's save is the only one that landed:")
+	# also the commit mutex: a frozen writer holding it keeps every other writer out
+	a.crash_after = "journal"
+	a.save(_state(8, 0), NOW + 3)      # leaves world.commit held by a (alive)
+	var c := SplitSaveStore.new(d)
+	c.is_alive = func(pid: int) -> bool: return pid == OS.get_process_id() # a alive
+	check(not c.acquire_lock("server_c", NOW + 4)["ok"], "lock still a's")
 	_cleanup_all(d)
 	return true
 
@@ -344,5 +359,38 @@ func test_x12_invalid_data_never_written() -> bool:
 	check_eq(_summary(st.load_save(NOW)), "8 planks, 0 walls")
 	check(not FileAccess.file_exists(d.path_join("journal.json")), "no journal for a refused save")
 	st.release_lock()
+	_cleanup_all(d)
+	return true
+
+
+func test_x16_force_unlock_needs_the_phrase_and_keeps_the_old_lock() -> bool:
+	var d := _dir()
+	var a := _store(d, "server_a")
+	var r := SplitSaveStore.force_unlock(d, "yes")
+	check(not r["ok"], "a casual confirmation is refused")
+	check(DirAccess.dir_exists_absolute(d.path_join("world.lock")), "lock untouched")
+	var f := SplitSaveStore.force_unlock(d, SplitSaveStore.FORCE_PHRASE)
+	check(f["ok"] and f["moved"].size() == 1, str(f))
+	check(DirAccess.dir_exists_absolute(d.path_join(f["moved"][0])), "old lock kept aside")
+	check(not a.holds_lock(), "the forced-out holder knows it lost the lock")
+	var b := SplitSaveStore.new(d)
+	check(b.acquire_lock("server_b", NOW)["ok"], "world can be opened after manual recovery")
+	b.release_lock()
+	_cleanup_all(d)
+	return true
+
+
+func test_x17_unknown_or_foreign_owner_is_never_taken_over() -> bool:
+	var d := _dir()
+	DirAccess.make_dir_absolute(d.path_join("world.lock"))  # created, owner never written
+	var b := SplitSaveStore.new(d)
+	b.is_alive = func(_pid: int) -> bool: return false
+	var r := b.acquire_lock("server_b", NOW)
+	check(not r["ok"] and r["why"] == "OwnerUnknown", str(r))
+	var f := FileAccess.open(d.path_join("world.lock").path_join("owner.json"), FileAccess.WRITE)
+	f.store_string(JSON.stringify({"name": "laptop", "token": "t", "generation": 1, "host": "another-machine", "pid": 4242, "heartbeat": 0}))
+	f.close()
+	var r2 := b.acquire_lock("server_b", NOW)
+	check(not r2["ok"] and r2["why"] == "OtherMachine", "a lock from another machine cannot be judged: %s" % str(r2))
 	_cleanup_all(d)
 	return true
