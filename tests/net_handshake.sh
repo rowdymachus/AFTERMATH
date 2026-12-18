@@ -39,6 +39,7 @@ expect "duplicate hello: exactly one welcome, connection kept" "$(t duphello $PO
 expect "message before hello: refused NoHello, disconnected" "$(t nohello $PORT)" "welcome=0 refuse=NoHello .*disconnected=true"
 expect "silent peer: refused HelloTimeout, disconnected" "$(t silent $PORT)" "welcome=0 refuse=HelloTimeout .*disconnected=true"
 expect "intent after welcome: NotAvailable (twice, 2nd replayed), no gameplay" "$(t intent $PORT i1)" "welcome=1 refuse= results=NotAvailable,NotAvailable disconnected=false"
+expect "move after welcome: refused NotAvailable, connection kept, no gameplay" "$(t move $PORT mv1)" "welcome=1 refuse=NotAvailable results= disconnected=false"
 expect "reconnect isolation: 15 bad, leave, 10 bad + hello -> welcomed (fresh guard)" "$(t reconnect $PORT r1)" "welcome=1 .*disconnected=false"
 
 # 3. peer lifecycle: two live peers; a name already in use is refused; leaving frees it

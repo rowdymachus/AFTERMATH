@@ -113,3 +113,16 @@ func test_b05_only_the_server_role_has_a_transport() -> bool:
 			if not path in server_net_ok:
 				check(not "ServerNet" in code, "%s references ServerNet" % path)
 	return true
+
+
+func test_b06_network_adapter_cannot_reach_gameplay() -> bool:
+	# Hello/welcome step: the server adapter answers intents and moves itself
+	# (NotAvailable). It must not hold or call the session, the store or request().
+	var code := ""
+	for line in FileAccess.get_file_as_string("res://scripts/net/server_net.gd").split("\n"):
+		if not line.strip_edges().begins_with("#"):
+			code += line + "\n"
+	for word in ["GameSession", "session", "request(", "SplitSaveStore", "store", "WorldAdapter", "handle_intent", "FileAccess", "DirAccess"]:
+		check(not word in code, "server_net.gd references %s" % word)
+	check("server.greet(" in code, "hello goes through ServerMain.greet()")
+	return true

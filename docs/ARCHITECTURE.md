@@ -59,7 +59,12 @@ Invariants for every action:
   --test-startup-delay). Any entry counts (file, symlink, directory); content is never
   read. On stop a file or symlink is removed (the link, never its target); a directory
   is kept and the server exits 7 ("stopped but incomplete", lock released). A failed
-  final save also gives 7, never 0 (not process-tested: root ignores permissions here).
+  final save also gives 7, never 0. Non-root process evidence: tests/nonroot_stop.sh
+  (run as an unprivileged user; it refuses to report coverage as root): unremovable
+  request -> 7 + lock released; mode-000 request honoured; read-only world folder ->
+  "final save ok=false", exit 7, saved files byte-identical, no temp files. Finding: in
+  that last case the lock folder cannot be removed either (owner.json is), so the next
+  start fails closed (LockedByOther/OwnerUnknown) until manual recovery (SAVE_RECOVERY).
 - `standalone` is a TEMPORARY legacy mode (the G2 single-process game); it gets no
   network transport and is removed once the networked client plays the whole slice. Exit codes: 0 stop, 2 owned by a
   live process, 3 load refused (nothing written), 4 bad args, 5 lost the lock,
@@ -190,9 +195,16 @@ If the save cannot be loaded the game does not start and writes nothing.
   use (lock released).
 - Standalone has no transport (B05 scans: only the two adapters mention ENet; only
   ServerMain creates ServerNet). ClientNet/ClientMain have no file access (B03); the
-  hello key is a random per-run dev key for now. A key FILE (G3 decision 4) needs a
-  client-side settings file: that is a deliberate exception to B03 to be agreed first.
-- Real-process evidence: tests/net_handshake.sh (26 checks) with the hostile client
+  hello key is a random per-run dev key. Persistent identity (G3 decision 4, key file)
+  is DEFERRED pending the owner's decision on the identity model (ChatGPT review
+  2026-12-18); no client-side file access is added.
+- Adapter API decision: raw ENetConnection (not ENetMultiplayerPeer). Reason: no RPC or
+  node replication is wanted; every packet already goes through Protocol + PeerGuard,
+  and ENetConnection gives per-channel control directly (channel 0 reliable+ordered for
+  hello/intents, channel 1 reserved for unreliable moves). B05 keeps MultiplayerAPI out.
+- B06: server_net.gd has no reference to the session, store, request() or files; a move
+  or intent after welcome is answered NotAvailable (tested over the wire).
+- Real-process evidence: tests/net_handshake.sh (27 checks) with the hostile client
   tests/net_client_cli.gd. Not covered yet: ServerMain.request() over the network
   (intents are not routed at all in this step), packet loss/reorder (loopback only),
   LAN, Windows/macOS.

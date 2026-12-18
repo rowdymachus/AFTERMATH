@@ -12,6 +12,7 @@ extends SceneTree
 ##   nohello     a move before hello -> refuse NoHello + disconnect
 ##   silent      connect, say nothing -> refuse HelloTimeout + disconnect (~5 s)
 ##   intent      hello, intent seq 1 twice -> two results NotAvailable (no gameplay)
+##   move        hello, then a valid move sample -> refuse NotAvailable (no gameplay)
 ##   reconnect   15 bad packets, leave; reconnect: 10 bad + hello -> welcomed (fresh guard)
 ##   hold        hello, then stay until the server disconnects (prints refusals)
 ## Prints one line: NETTEST <scenario> welcome=<n> refuse=<reasons> results=<reasons>
@@ -127,6 +128,9 @@ func _on_connected() -> void:
 			var it := {"type": "intent", "seq": 1, "intent": {"kind": "harvest", "node_id": "oak_1"}}
 			net.send(it)
 			net.send(it)
+		"move":
+			_hello()
+			net.send({"type": "move", "t": 0.1, "pos": [1.0, 0.0, -2.0], "on_floor": true})
 		"reconnect":
 			if round == 1:
 				_bad(15)
