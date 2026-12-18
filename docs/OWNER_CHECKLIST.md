@@ -13,13 +13,16 @@ Nothing here has been run on the owner's PC yet. Results go in Notion as
    (Optional: `certutil -hashfile <path to Godot_v4.8-stable_win64.exe.zip> SHA512`,
    compare with docs/WINDOWS_CHECK.md.)
 3. **Tests:** open `tests/TestRunner.tscn`, press **F6**. Expect
-   `AFTERMATH tests: 108 passed, 0 failed (8 files)` in the Output panel.
+   `AFTERMATH tests: 109 passed, 0 failed (8 files)` in the Output panel.
    Copy the last lines if anything fails.
 4. **Play once:** press **F5**. (Actions are refused for the first 1.5 s after start.)
    - Walk to the grey rack, look at it, **E** (axe).
    - Tree: **E** four times (wait a second between). It shrinks to a stump.
    - Brown sawhorse: **E** twice. Pack shows plank x4, wood x2.
-   - Walk to open ground, look down a few metres ahead, **B** (wall). **R** rotates.
+   - Press **B** (build mode): a see-through wall follows where you look. Green = it can
+     go there, red = it cannot, and the line at the top says why. **R** rotates.
+     **Left click** places it. Press **B** again to leave build mode.
+   - Check the ghost is red next to the tree / sawhorse / rack and on top of a wall.
    - Try to jump over the wall (**Space**): you should not get over.
    - Look at the wall, **X** (dismantle, 2 planks back).
    - Close the window. Press **F5** again: the tree is still a stump, the pack is the same.
@@ -30,4 +33,5 @@ Nothing here has been run on the owner's PC yet. Results go in Notion as
      If you do, note where and what you were doing (that is a false positive to fix).
 5. **Stop at the first failure** and keep the Output panel text and the save folder
    (%APPDATA%\Godot\app_userdata\AFTERMATH\saves). Don't change anything to make it pass.
+   - The line under "Pack" should always say what E / X / click would do right now.
 6. **Report:** what worked, what felt wrong, any red errors in the Output panel.

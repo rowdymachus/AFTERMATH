@@ -336,6 +336,51 @@ func _run() -> void:
 	m8.queue_free()
 	await _frames(2)
 
+	# build preview ghost + hint line (display only)
+	_clean_dir()
+	var s9 := SaveSchema.create_template()
+	SaveSchema.normalize(s9, 1)
+	InventoryRules.add(s9["inventory"], "plank", 4)
+	LocalSaveBackend.new(SAVE_DIR).save(s9)
+	var m9: Node = await _load_main()
+	var p9: PlayerController = m9.player
+	var w9: WorldAdapter = m9.world
+	await _stand(m9, Vector3(6, 0, 4.5), Vector3(6, 1.0, 0))
+	await process_frame
+	check(p9.hint.begins_with("E: Chop tree"), "hint when aiming at the tree (got '%s')" % p9.hint)
+	check(m9.hud.hint_text() == p9.hint, "HUD shows the hint")
+	p9.build_mode = true
+	await _stand(m9, Vector3(0, 0, -8), Vector3(0.3, 0, -11.2))
+	await process_frame
+	var save9 := SaveSchema.to_json(w9.session.save)
+	p9.update_preview()
+	check(p9.ghost.visible and p9.last_preview.get("ok", false), "ghost shown, placement OK (%s)" % str(p9.last_preview.get("reason")))
+	var expect := StructureGeometry.snap(0.3, -11.2, 0)
+	check(Vector2(p9.ghost.global_position.x, p9.ghost.global_position.z).distance_to(expect) < 0.01, "ghost sits on the snapped edge (%s vs %s)" % [str(p9.ghost.global_position), str(expect)])
+	var mat := (p9.ghost.mesh as BoxMesh).material as StandardMaterial3D
+	check(mat.albedo_color == PlayerController.GHOST_OK, "ghost is green")
+	check(p9.hint.ends_with("OK"), "build hint says OK (got '%s')" % p9.hint)
+	check(SaveSchema.to_json(w9.session.save) == save9 and not w9.session.dirty, "preview changed nothing")
+	# the ghost tells the truth: green -> a real place succeeds on the same edge
+	var key_preview: String = p9.last_preview["key"]
+	var r9 := p9.place()
+	check(r9["ok"] and r9["key"] == key_preview, "place where the ghost was green (%s)" % r9.get("reason"))
+	await create_timer(0.6).timeout
+	p9.update_preview()
+	check(not p9.last_preview["ok"] and p9.last_preview["reason"] == "Occupied", "ghost on the new wall: Occupied (%s)" % str(p9.last_preview.get("reason")))
+	check(mat.albedo_color == PlayerController.GHOST_BAD, "ghost is red")
+	check("a wall is already there" in p9.hint, "hint explains why (got '%s')" % p9.hint)
+	p9.build_rotation = 1
+	await _stand(m9, Vector3(-4.0, 0, 4.0), Vector3(-6, 0, 1.8))
+	await process_frame
+	p9.update_preview()
+	check(p9.last_preview["reason"] == "TooCloseToFixture" and not p9.ghost.global_transform.basis.is_equal_approx(Basis()), "rotated ghost near the rack: red, TooCloseToFixture (%s)" % str(p9.last_preview.get("reason")))
+	p9.build_mode = false
+	p9.update_preview()
+	check(not p9.ghost.visible, "ghost hidden outside build mode")
+	m9.queue_free()
+	await _frames(2)
+
 	_clean_dir()
 	_finished = true
 	print("AFTERMATH slice: %d passed, %d failed" % [passes, failures.size()])

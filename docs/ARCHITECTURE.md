@@ -23,6 +23,7 @@ malformed ids -> "BadIntent". Extra fields are ignored. Then the movement check
 | craft | station_id, recipe_id | cooldown 1 s, station, recipe, recipe fits station, range | CraftingRules.apply |
 | take_tool | giver_id | giver, range, not already owned | +1 starter axe |
 | place | type, x, z, r | type/number/rotation valid, cooldown 0.5 s, cap, edge free, range, ground fit (world query), player clear, fixture clear (nodes, stations, givers, spawn points), overlap (world query), enclosure | -cost, +record {type,x,y,z,r,h} |
+| (preview) | read-only: `GameSession.preview_place(type, x, z, r)` via `WorldAdapter.preview()` | same checks as place except the cooldown; adds NotEnough | nothing - used only to draw the build ghost (G21, SL61-SL73) |
 | dismantle | key | key string, cooldown, record exists, range | -record, +refund |
 
 Invariants for every action:
@@ -77,6 +78,13 @@ Invariants for every action:
 ## Collision layers
 1 ground · 2 fixtures (tree, sawhorse, rack) · 3 walls (bit value 4) · 4 player (8).
 Ground raycasts: layer 1 only. Overlap query: fixtures + walls. Player collides with 1-3.
+
+## Client display (G2 polish)
+- Build mode (B): a translucent ghost follows the aim on the snapped edge; green when
+  `preview_place` says OK, red otherwise, with the reason in the hint line. Left click
+  places (a normal place intent; the session decides again). R rotates, Esc leaves.
+- Hint line: what E / X / click would do on the thing aimed at. Reason codes are shown
+  as short text (Hud.REASONS). Display only; no client code touches the save.
 
 ## Scene (G2 slice)
 `scenes/main.tscn` (project main scene) -> `scripts/main.gd` builds the greybox in code. `WorldAdapter`

@@ -1,6 +1,6 @@
 # Slice check IDs (tests/slice_cli.gd)
 
-IDs are assigned in run order. SL01-SL52 unchanged since fc974d2; SL53-SL55 added after the audit of 1af1c7c (58b5b15); SL56-SL60 movement sanity. Tests move the player only through WorldAdapter.teleport_player (spawn-style, with grace); a raw position change is judged as movement. Regrowth uses an injected wall clock, never a real wait.
+IDs are assigned in run order. SL01-SL52 unchanged since fc974d2; SL53-SL55 audit fixes (58b5b15); SL56-SL60 movement sanity (b59e380); SL61-SL73 build preview ghost and hint line. Tests move the player only through WorldAdapter.teleport_player (spawn-style, with grace). Regrowth uses an injected wall clock, never a real wait. Ghost colour and hint text are checked as node/label state; how they LOOK on screen is not verified headlessly.
 
 ```
 PASS SL01 fresh start loads a new save
@@ -63,4 +63,17 @@ PASS SL57 15 m jump in one sample: Violation ({ "Violation": 1, "Ok": 2 })
 PASS SL58 player moved back (now (-4.2, 0.0, 0.0))
 PASS SL59 action right after it refused (got RecentViolation)
 PASS SL60 after the lock the action works again
+PASS SL61 hint when aiming at the tree (got 'E: Chop tree (4 left)')
+PASS SL62 HUD shows the hint
+PASS SL63 ghost shown, placement OK ()
+PASS SL64 ghost sits on the snapped edge ((1.0, 1.2, -12.0) vs (1.0, -12.0))
+PASS SL65 ghost is green
+PASS SL66 build hint says OK (got 'Build: click to place · R rotate · B exit — OK')
+PASS SL67 preview changed nothing
+PASS SL68 place where the ghost was green ()
+PASS SL69 ghost on the new wall: Occupied (Occupied)
+PASS SL70 ghost is red
+PASS SL71 hint explains why (got 'Build: click to place · R rotate · B exit — a wall is already there')
+PASS SL72 rotated ghost near the rack: red, TooCloseToFixture (TooCloseToFixture)
+PASS SL73 ghost hidden outside build mode
 ```

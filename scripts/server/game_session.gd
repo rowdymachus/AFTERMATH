@@ -225,47 +225,12 @@ func _take_tool(giver_id: Variant) -> Dictionary:
 ## Place a structure. x/z are the REQUESTED point (snapped here); everything else
 ## (height, base, cost) comes from config and the trusted world queries.
 func _place(type_id: Variant, x: Variant, z: Variant, rot_in: Variant) -> Dictionary:
-	var bad := StructureGeometry.validate_request(type_id, x, z, rot_in)
-	if bad != "":
-		return _no(bad)
-	var rot := int(rot_in)
 	var now: float = clock.call()
-	if now - _last_build_at < StructureConfig.COOLDOWN_SECONDS:
-		return _no("Cooldown")
-	var def: Dictionary = StructureConfig.STRUCTURES[type_id]
-	var c := StructureGeometry.snap(float(x), float(z), rot)
-	var key := StructureGeometry.edge_key(c.x, c.y, rot)
-	if save["structures"].size() >= StructureConfig.MAX_STRUCTURES:
-		return _no("TooMany")
-	if _find_structure(key) >= 0:
-		return _no("Occupied")
-	var player: Vector3 = player_position_provider.call()
-	if Vector2(player.x, player.z).distance_to(c) > StructureConfig.PLACE_RANGE + ResourceConfig.RANGE_TOLERANCE:
-		return _no("TooFar")
-	var ground: Variant = ground_provider.call(StructureGeometry.ground_points(type_id, c.x, c.y, rot))
-	if typeof(ground) != TYPE_DICTIONARY or typeof(ground.get("heights")) != TYPE_ARRAY or typeof(ground.get("normals_y")) != TYPE_ARRAY:
-		return _no("NoGround") # fail closed on a broken world query
-	var fit := StructureGeometry.ground_fit(type_id, ground["heights"], ground["normals_y"])
-	if not fit["ok"]:
-		return _no(fit["reason"])
-	var base_y: float = fit["base_y"]
-	var h: float = fit["height"]
-	if StructureGeometry.box_contains_xz(StructureGeometry.clear_box(type_id, c.x, base_y, c.y, rot, h, StructureConfig.KEEP_CLEAR_OF_PLAYER), player):
-		return _no("PlayerInTheWay")
-	var fixture_box := StructureGeometry.clear_box(type_id, c.x, base_y, c.y, rot, h, StructureConfig.KEEP_CLEAR_OF_FIXTURES)
-	for group in [nodes, stations, givers]:
-		for id in group:
-			if StructureGeometry.box_contains_xz(fixture_box, group[id]["position"]):
-				return _no("TooCloseToFixture")
-	for sp in spawns:
-		if StructureGeometry.box_contains_xz(fixture_box, sp):
-			return _no("TooCloseToFixture")
-	if overlap_provider.call(StructureGeometry.overlap_box(type_id, c.x, base_y, c.y, rot, h)) != false: # anything but a clear "false" blocks
-		return _no("Blocked")
-	if EnclosureRules.would_enclose(_wall_set(), key, [Vector2(player.x, player.z)]):
-		return _no("WouldEnclose")
-	var cost: Dictionary = def["cost"]
-	var record := {"type": type_id, "x": c.x, "y": base_y, "z": c.y, "r": rot, "h": h}
+	var plan := _plan_place(type_id, x, z, rot_in, now, true)
+	if not plan["ok"]:
+		return _no(plan["reason"])
+	var cost: Dictionary = plan["cost"]
+	var record: Dictionary = plan["record"]
 	var result := _commit(func(draft: Dictionary) -> Dictionary:
 		var r := InventoryRules.remove(draft["inventory"], cost["item_id"], cost["quantity"])
 		if not r["ok"]:
@@ -275,7 +240,75 @@ func _place(type_id: Variant, x: Variant, z: Variant, rot_in: Variant) -> Dictio
 	if not result["ok"]:
 		return _no(result["reason"])
 	_last_build_at = now
-	return {"ok": true, "reason": "", "key": key, "record": record}
+	return {"ok": true, "reason": "", "key": plan["key"], "record": record}
+
+
+## Read-only dry run of a placement for the client's build preview. Runs the same
+## checks as a real place (minus the cooldown, which only applies to commits) and
+## also reports missing materials, but changes NOTHING. The client may draw what it
+## returns; a real place is still decided by handle_intent.
+## Returns {"ok", "reason", "key", "center": Vector3, "rot", "height"}; center/rot are
+## present whenever the request itself was well-formed.
+func preview_place(type_id: Variant, x: Variant, z: Variant, rot_in: Variant) -> Dictionary:
+	var plan := _plan_place(type_id, x, z, rot_in, clock.call(), false)
+	if plan["ok"]:
+		var cost: Dictionary = plan["cost"]
+		if InventoryRules.count(save["inventory"], cost["item_id"]) < int(cost["quantity"]):
+			plan["ok"] = false
+			plan["reason"] = "NotEnough"
+	return plan
+
+
+## All placement checks, no mutation. Shared by _place and preview_place.
+func _plan_place(type_id: Variant, x: Variant, z: Variant, rot_in: Variant, now: float, check_cooldown: bool) -> Dictionary:
+	var bad := StructureGeometry.validate_request(type_id, x, z, rot_in)
+	if bad != "":
+		return _no(bad)
+	var rot := int(rot_in)
+	var def: Dictionary = StructureConfig.STRUCTURES[type_id]
+	var c := StructureGeometry.snap(float(x), float(z), rot)
+	var key := StructureGeometry.edge_key(c.x, c.y, rot)
+	var out := {"ok": false, "reason": "", "key": key, "center": Vector3(c.x, 0.0, c.y), "rot": rot,
+		"height": float(def["height"]), "cost": def["cost"]}
+	var fail := func(reason: String) -> Dictionary:
+		out["reason"] = reason
+		return out
+	if check_cooldown and now - _last_build_at < StructureConfig.COOLDOWN_SECONDS:
+		return fail.call("Cooldown")
+	if save["structures"].size() >= StructureConfig.MAX_STRUCTURES:
+		return fail.call("TooMany")
+	if _find_structure(key) >= 0:
+		return fail.call("Occupied")
+	var player: Vector3 = player_position_provider.call()
+	if Vector2(player.x, player.z).distance_to(c) > StructureConfig.PLACE_RANGE + ResourceConfig.RANGE_TOLERANCE:
+		return fail.call("TooFar")
+	var ground: Variant = ground_provider.call(StructureGeometry.ground_points(type_id, c.x, c.y, rot))
+	if typeof(ground) != TYPE_DICTIONARY or typeof(ground.get("heights")) != TYPE_ARRAY or typeof(ground.get("normals_y")) != TYPE_ARRAY:
+		return fail.call("NoGround") # fail closed on a broken world query
+	var fit := StructureGeometry.ground_fit(type_id, ground["heights"], ground["normals_y"])
+	if not fit["ok"]:
+		return fail.call(fit["reason"])
+	var base_y: float = fit["base_y"]
+	var h: float = fit["height"]
+	out["center"] = Vector3(c.x, base_y, c.y)
+	out["height"] = h
+	if StructureGeometry.box_contains_xz(StructureGeometry.clear_box(type_id, c.x, base_y, c.y, rot, h, StructureConfig.KEEP_CLEAR_OF_PLAYER), player):
+		return fail.call("PlayerInTheWay")
+	var fixture_box := StructureGeometry.clear_box(type_id, c.x, base_y, c.y, rot, h, StructureConfig.KEEP_CLEAR_OF_FIXTURES)
+	for group in [nodes, stations, givers]:
+		for id in group:
+			if StructureGeometry.box_contains_xz(fixture_box, group[id]["position"]):
+				return fail.call("TooCloseToFixture")
+	for sp in spawns:
+		if StructureGeometry.box_contains_xz(fixture_box, sp):
+			return fail.call("TooCloseToFixture")
+	if overlap_provider.call(StructureGeometry.overlap_box(type_id, c.x, base_y, c.y, rot, h)) != false: # anything but a clear "false" blocks
+		return fail.call("Blocked")
+	if EnclosureRules.would_enclose(_wall_set(), key, [Vector2(player.x, player.z)]):
+		return fail.call("WouldEnclose")
+	out["ok"] = true
+	out["record"] = {"type": type_id, "x": c.x, "y": base_y, "z": c.y, "r": rot, "h": h}
+	return out
 
 
 func _dismantle(key: Variant) -> Dictionary:

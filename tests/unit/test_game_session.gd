@@ -334,3 +334,35 @@ func test_g20_spawn_point_is_kept_clear() -> bool:
 	check_eq(_place(s, 24.4, 22, 0)["reason"], "TooCloseToFixture", "2 m from the spawn:")
 	check(_place(s, 17, 20, 0)["ok"], "a wall well away from the spawn is still fine")
 	return true
+
+
+func test_g21_preview_matches_place_and_changes_nothing() -> bool:
+	var s := _builder(8)
+	s.register_spawn(Vector3(24, 0, 20))
+	var cases := [
+		[23, 20, 0], [24.4, 22, 0], [60, 60, 0], [20.2, 20.0, 0], [17, 20, 0], [17.3, 19.8, 0], [17, 21, 1], [NAN, 0, 0], [0, 0, 5],
+	]
+	for c in cases:
+		t += 1.0
+		var before := SaveSchema.to_json(s.save)
+		var dirty_before := s.dirty
+		var pv := s.preview_place("plank_wall", c[0], c[1], c[2])
+		check_eq(SaveSchema.to_json(s.save), before, "preview %s changed the save:" % str(c))
+		check_eq(s.dirty, dirty_before, "preview %s marked dirty:" % str(c))
+		var real := s.handle_intent({"kind": "place", "type": "plank_wall", "x": c[0], "z": c[1], "r": c[2]})
+		check_eq(pv["ok"], real["ok"], "preview vs place ok for %s (%s / %s):" % [str(c), pv["reason"], real["reason"]])
+		check_eq(pv["reason"], real["reason"], "preview vs place reason for %s:" % str(c))
+		if real["ok"]:
+			check_eq(pv["key"], real["key"], "same edge key:")
+	# no planks: preview says NotEnough exactly like a real place would
+	var poor := _builder(0)
+	t += 1.0
+	check_eq(poor.preview_place("plank_wall", 23, 20, 0)["reason"], "NotEnough")
+	check_eq(poor.handle_intent({"kind": "place", "type": "plank_wall", "x": 23, "z": 20, "r": 0})["reason"], "NotEnough")
+	# preview does not start or check the build cooldown
+	var s2 := _builder(8)
+	t += 1.0
+	check(s2.handle_intent({"kind": "place", "type": "plank_wall", "x": 23, "z": 20, "r": 0})["ok"])
+	check(s2.preview_place("plank_wall", 25, 20, 0)["ok"], "preview right after a place is not a Cooldown")
+	check_eq(s2.handle_intent({"kind": "place", "type": "plank_wall", "x": 25, "z": 20, "r": 0})["reason"], "Cooldown", "the real place still is:")
+	return true

@@ -24,7 +24,7 @@ func _ready() -> void:
 	player = _player()
 	hud = Hud.new()
 	add_child(hud)
-	hud.bind(world)
+	hud.bind(world, player)
 	started = world.start(save_dir, player)
 	print("[main] AFTERMATH slice started=%s save_dir=%s" % [started, save_dir])
 	if not started:

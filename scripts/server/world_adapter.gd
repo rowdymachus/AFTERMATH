@@ -133,6 +133,13 @@ func request(intent: Dictionary) -> Dictionary:
 	return r
 
 
+## Read-only placement check for the client's build preview (changes nothing).
+func preview(type_id: String, x: float, z: float, rot: int) -> Dictionary:
+	if session == null:
+		return {"ok": false, "reason": "NotLoaded"}
+	return session.preview_place(type_id, x, z, rot)
+
+
 func save_now() -> Dictionary:
 	if session == null or load_error != "":
 		return {"ok": false, "reason": "not loaded"}
