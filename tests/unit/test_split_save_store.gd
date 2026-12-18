@@ -541,3 +541,36 @@ func test_x22_liveness_helpers_fail_closed() -> bool:
 	if OS.get_name() == "Linux":
 		check(not SplitSaveStore.process_alive(4_000_000), "a pid that cannot exist on Linux -> dead")
 	return true
+
+
+func _bytes(path: String) -> String:
+	return FileAccess.get_file_as_string(path) if FileAccess.file_exists(path) else "<missing>"
+
+
+func test_x23_migration_never_changes_the_g2_files_and_resumes_after_a_crash() -> bool:
+	# The v2 source (save.json and its .bak) must stay byte-identical through migration,
+	# including a migration interrupted at every journal step and then retried.
+	for step in ["journal", "world", "player"]:
+		var d := _dir()
+		var b := LocalSaveBackend.new(d)
+		check(b.save(_state(8, 0))["ok"], "first G2 save")
+		check(b.save(_state(4, 1))["ok"], "second G2 save (creates save.json.bak)")
+		var src := _bytes(d.path_join("save.json"))
+		var bak := _bytes(d.path_join("save.json.bak"))
+		var st := _store(d)
+		st.crash_after = step
+		st.load_save(NOW) # crashes inside the migration's commit
+		check_eq(_bytes(d.path_join("save.json")), src, "%s: save.json unchanged after the crash:" % step)
+		check_eq(_bytes(d.path_join("save.json.bak")), bak, "%s: save.json.bak unchanged:" % step)
+		# the restarted server (the crashed process is gone, as in _crash_row)
+		var fresh := SplitSaveStore.new(d)
+		fresh.is_alive = func(_pid: int) -> bool: return false
+		check(fresh.acquire_lock("server_a2", NOW + 1)["ok"], "%s: dead holder's lock taken over" % step)
+		var r := fresh.load_save(NOW + 1) # resumes (journal replay) or migrates again
+		check_eq(_summary(r), "4 planks, 1 walls", "%s: retried migration:" % step)
+		check(r["ok"] and _conserved(r), "%s: materials conserved" % step)
+		check_eq(_bytes(d.path_join("save.json")), src, "%s: save.json unchanged after the retry:" % step)
+		check_eq(_bytes(d.path_join("save.json.bak")), bak, "%s: .bak unchanged after the retry:" % step)
+		fresh.release_lock()
+		_cleanup_all(d)
+	return true
