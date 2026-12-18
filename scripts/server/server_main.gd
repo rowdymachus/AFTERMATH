@@ -1,8 +1,9 @@
 class_name ServerMain
 extends Node
 ## Authoritative server process (G3.0). Started with
-##   godot --headless --path <project> -- --server --world <absolute dir> [--run-seconds N]
-##        [--stop-file <path>] [--seed-planks N] [--test-add-planks N]
+##   godot --headless --path <project> -- --server --world <absolute dir> [--port N]
+##        [--run-seconds N] [--stop-file <path>] [--seed-planks N] [--test-add-planks N]
+## With --port the server listens on 127.0.0.1:N (ServerNet, hello/welcome only).
 ## Graceful stop (the supported trigger): create the stop file, by default
 ## "<world dir>.stop" next to the world folder. The server then refuses new work, saves
 ## if anything changed, releases its lock and exits 0. (Same code on every OS; tested on
@@ -25,10 +26,10 @@ extends Node
 ## for its whole lifetime: load once at start, save on orderly shutdown, heartbeat while
 ## running. Exit codes: 0 orderly stop, 2 world locked by another live process,
 ## 3 world could not be loaded (nothing written), 4 bad arguments / role refused,
-## 5 lost the lock, 6 stop control refused at start (bad stop path, or a stop request
+## 5 lost the lock, 8 could not open the network port (lock released), 6 stop control refused at start (bad stop path, or a stop request
 ## already present; nothing touched), 7 stopped but incomplete (final save failed or the
 ## stop request could not be removed; lock released).
-## No network yet: the protocol (hello/welcome) is the next G3.0 step.
+## Network: hello/welcome only (ServerNet). No gameplay message is accepted over it.
 
 var world_dir := ""
 var store: SplitSaveStore
@@ -37,13 +38,18 @@ var _deadline := -1.0
 var _stop_file := ""
 var _heartbeat_left := SplitSaveStore.LOCK_HEARTBEAT_SECONDS
 var _stopping := false
+var _draining := false
+var _drain_left := 0.0
+var net: ServerNet
+const DRAIN_SECONDS := 0.5           ## peers get ShuttingDown, then the final save
+var _drain_seconds := DRAIN_SECONDS
 var _stop_poll_left := 0.0
 const STOP_POLL_SECONDS := 0.2
 
 
 static func parse_args(args: PackedStringArray) -> Dictionary:
 	var out := {"world": "", "run_seconds": -1.0, "stop_file": "", "seed_planks": 0, "test_add_planks": 0,
-		"test_startup_delay": 0.0}
+		"test_startup_delay": 0.0, "port": 0, "test_drain_seconds": -1.0}
 	var i := 0
 	while i < args.size():
 		var a := args[i]
@@ -55,6 +61,8 @@ static func parse_args(args: PackedStringArray) -> Dictionary:
 			"--seed-planks": out["seed_planks"] = v.to_int(); i += 1
 			"--test-add-planks": out["test_add_planks"] = v.to_int(); i += 1
 			"--test-startup-delay": out["test_startup_delay"] = v.to_float(); i += 1
+			"--port": out["port"] = v.to_int(); i += 1
+			"--test-drain-seconds": out["test_drain_seconds"] = v.to_float(); i += 1
 		i += 1
 	return out
 
@@ -142,6 +150,23 @@ func _ready() -> void:
 	if a["test_add_planks"] > 0: # test-only: a change that only the final save can persist
 		InventoryRules.add(session.save["inventory"], "plank", a["test_add_planks"])
 		session.dirty = true
+	if a["test_drain_seconds"] >= 0.0:
+		_drain_seconds = a["test_drain_seconds"]
+	if a["port"] != 0:
+		if a["port"] < 1024 or a["port"] > 65535:
+			store.release_lock()
+			_exit(4, "--port must be 1024..65535")
+			return
+		net = ServerNet.new()
+		net.name = "Net"
+		net.server = self
+		var err := net.open(a["port"])
+		if err != "":
+			net = null
+			store.release_lock()
+			_exit(8, err)
+			return
+		add_child(net)
 	if a["run_seconds"] > 0.0:
 		_deadline = Time.get_ticks_msec() / 1000.0 + a["run_seconds"]
 	print("[server] ready world=%s source=%s generation=%d planks=%d walls=%d" % [world_dir, loaded["source"],
@@ -149,6 +174,12 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	if _draining:
+		_drain_left -= delta
+		if _drain_left <= 0.0:
+			_draining = false
+			_finish_shutdown()
+		return
 	if store == null or _stopping:
 		return
 	_heartbeat_left -= delta
@@ -175,11 +206,33 @@ func request(intent: Variant) -> Dictionary:
 	return session.handle_intent(intent)
 
 
-## Orderly stop: refuse new work, save if anything changed, release the lock, exit 0.
+## A network hello asks to join. Refused once shutdown has begun (same gate as request()).
+func greet(player_name: String, in_use: Array) -> Dictionary:
+	if _stopping or session == null:
+		return {"ok": false, "reason": "ShuttingDown"}
+	if player_name in in_use:
+		return {"ok": false, "reason": "NameInUse"}
+	return {"ok": true, "reason": ""}
+
+
+## Orderly stop: refuse new work, tell connected peers (drain), then save if anything
+## changed, release the lock and exit 0 (or 7 if incomplete).
 func shutdown() -> void:
 	if _stopping:
 		return
 	_stopping = true
+	if net != null:
+		print("[server] draining: %d peer(s) told ShuttingDown" % net.peer_count())
+		net.begin_drain()
+		_draining = true
+		_drain_left = _drain_seconds
+		return
+	_finish_shutdown()
+
+
+func _finish_shutdown() -> void:
+	if net != null:
+		net.close()
 	var problems: Array[String] = []
 	if session != null and session.dirty:
 		var r := store.save(session.save)
@@ -209,4 +262,6 @@ func _notification(what: int) -> void:
 func _exit(code: int, why: String) -> void:
 	print("[server] exit %d: %s" % [code, why])
 	_stopping = true
+	if net != null:
+		net.close()
 	get_tree().quit(code)

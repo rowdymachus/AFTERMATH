@@ -170,3 +170,29 @@ Ground raycasts: layer 1 only. Overlap query: fixtures + walls. Player collides 
 rebuilds wall bodies from save records, autosaves every 30 s when dirty and on window
 close / scene exit. `PlayerController` and `Hud` are client side: input and display only.
 If the save cannot be loaded the game does not start and writes nothing.
+
+## G3.0 network step 1: loopback ENet hello/welcome (no gameplay)
+
+- ServerNet (scripts/net/server_net.gd) exists only in the server role, only with
+  --port, bound to 127.0.0.1 (loopback; LAN binding is a later, explicit step). Raw
+  ENetConnection, no MultiplayerAPI/RPC. Channel 0 = reliable + ordered for every
+  client->server packet (the transport contract); channel 1 reserved for moves.
+- Each connection gets a fresh Protocol.PeerGuard; every packet goes through admit() in
+  arrival order. Hello -> ServerMain.greet() (refuses ShuttingDown once stopping, and
+  NameInUse) -> welcome. Intents/moves from a welcomed peer are answered NotAvailable;
+  nothing reaches GameSession over the network yet. A peer silent for 5 s is dropped
+  (HelloTimeout). Every refusal is sent as {"type":"refuse","reason":<constant>} before
+  the disconnect.
+- Invalid UTF-8 is rejected by Protocol.is_valid_utf8() BEFORE the engine decodes it
+  (Godot otherwise prints a warning per bad packet: an attacker-driven log line).
+- Graceful stop with peers: stop file -> drain (peers told ShuttingDown, new hellos
+  refused, 0.5 s) -> final save -> release -> port closed -> exit 0. Exit 8: port in
+  use (lock released).
+- Standalone has no transport (B05 scans: only the two adapters mention ENet; only
+  ServerMain creates ServerNet). ClientNet/ClientMain have no file access (B03); the
+  hello key is a random per-run dev key for now. A key FILE (G3 decision 4) needs a
+  client-side settings file: that is a deliberate exception to B03 to be agreed first.
+- Real-process evidence: tests/net_handshake.sh (26 checks) with the hostile client
+  tests/net_client_cli.gd. Not covered yet: ServerMain.request() over the network
+  (intents are not routed at all in this step), packet loss/reorder (loopback only),
+  LAN, Windows/macOS.

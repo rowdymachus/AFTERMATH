@@ -91,3 +91,25 @@ func test_b04_stop_path_rules() -> bool:
 	check_eq(ServerMain.stop_entry(w + ".stop"), "dir")
 	DirAccess.remove_absolute(w + ".stop")
 	return true
+
+
+func test_b05_only_the_server_role_has_a_transport() -> bool:
+	# The legacy standalone game gets no network: nothing outside ServerMain creates the
+	# server adapter, and only the two adapters touch ENet.
+	var enet_ok := ["res://scripts/net/server_net.gd", "res://scripts/net/client_net.gd"]
+	var server_net_ok := ["res://scripts/net/server_net.gd", "res://scripts/server/server_main.gd"]
+	for dir in ["res://scripts", "res://scripts/rules", "res://scripts/server", "res://scripts/client", "res://scripts/net"]:
+		for f in DirAccess.get_files_at(dir):
+			if not f.ends_with(".gd"):
+				continue
+			var path: String = dir.path_join(f)
+			var code := ""
+			for line in FileAccess.get_file_as_string(path).split("\n"):
+				if not line.strip_edges().begins_with("#"):
+					code += line + "\n"
+			if not path in enet_ok:
+				check(not "ENet" in code, "%s uses ENet" % path)
+				check(not "MultiplayerPeer" in code and not "multiplayer" in code, "%s uses the multiplayer API" % path)
+			if not path in server_net_ok:
+				check(not "ServerNet" in code, "%s references ServerNet" % path)
+	return true

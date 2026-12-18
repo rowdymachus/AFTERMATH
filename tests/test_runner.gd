@@ -13,8 +13,9 @@ static func run_all() -> Dictionary:
 	var files := _test_files()
 	for path in files:
 		var script: GDScript = load(path)
-		if script == null:
-			lines.append("  FAIL %s -> could not load" % path)
+		if script == null or not script.can_instantiate():
+			# a parse error used to abort the whole run (and hang the headless CLI)
+			lines.append("  FAIL %s -> could not load (parse error?)" % path)
 			failed += 1
 			continue
 		var suite: UnitTest = script.new()

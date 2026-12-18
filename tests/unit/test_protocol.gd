@@ -319,3 +319,22 @@ func test_p14_ordered_channel_adapter_contract() -> bool:
 	check_eq(executed, [1, 2, 3, 4, 5, 6, 7], "each accepted intent executed once, in order:")
 	check_eq(replies, [2, 5], "resends answered from the cache:")
 	return true
+
+
+func test_p15_strict_utf8_before_parsing() -> bool:
+	check(Protocol.is_valid_utf8("plain ascii".to_utf8_buffer()))
+	check(Protocol.is_valid_utf8("ğüşıöç 🌲".to_utf8_buffer()), "Turkish + emoji are valid")
+	check(Protocol.is_valid_utf8(PackedByteArray()), "empty is valid UTF-8 (then NotJson)")
+	var bad := {
+		"lone continuation": [0x80], "bad lead ff": [0xff], "bad lead fe": [0xfe],
+		"overlong slash": [0xc0, 0xaf], "overlong 3-byte": [0xe0, 0x80, 0xaf],
+		"overlong 4-byte": [0xf0, 0x80, 0x80, 0xaf], "surrogate": [0xed, 0xa0, 0x80],
+		"above U+10FFFF": [0xf4, 0x90, 0x80, 0x80], "truncated 2-byte": [0x41, 0xc3],
+		"truncated 4-byte": [0xf0, 0x9f, 0x8c], "NUL": [0x41, 0x00, 0x42],
+		"bad continuation": [0xc3, 0x41],
+	}
+	for k in bad:
+		var b := PackedByteArray(bad[k])
+		check(not Protocol.is_valid_utf8(b), k)
+		check_eq(Protocol.decode_c2s(b)["reason"], "NotUtf8", k)
+	return true
