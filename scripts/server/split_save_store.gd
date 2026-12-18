@@ -8,7 +8,8 @@ extends RefCounted
 ##   player_<id>.json      that player's inventory (+ quarantine entries for inventory)
 ##   journal.json          only while a save is in progress: the complete new content of
 ##                         every file this save writes
-##   world.lock            who may write this directory (process + heartbeat)
+##   world.lock/           directory: who may write this world (owner.json: token,
+##                         generation, heartbeat); world.commit/ while a save is written
 ##   save.json             the G2 single-file save; read once for migration, then left as a backup
 ## Each data file is written by LocalSaveBackend (temp + read-back + .bak, tested matrix)
 ## and is a valid SaveSchema document by itself (with "role": "world" / "player").
@@ -17,25 +18,28 @@ extends RefCounted
 ##   1. write journal.json.tmp, read it back, rename to journal.json  (the commit point)
 ##   2. write every file in the journal
 ##   3. remove journal.json
-## Load: if journal.json exists, write its files again (idempotent: same full content),
-## then remove it. So a crash anywhere leaves either the old state (journal never
-## committed) or the new state (journal replayed) - never world from one save and
-## player from another. Planks cannot be duplicated or lost between the two files.
+## Load: if journal.json exists and is intact (version, SHA-256 of its content, every
+## document valid), write its files again (idempotent: same full content), then remove
+## it. If it exists but is NOT intact, FAIL CLOSED: nothing is changed and the world
+## does not open (the data files may be half old / half new; docs/SAVE_RECOVERY.md).
+## So a process crash leaves either the old state (journal never committed) or the new
+## state (journal replayed) - never world from one save and player from another.
+## Scope: process crashes. Not proven: power loss (no fsync / directory sync).
 ##
 ## In memory GameSession keeps working on ONE combined SaveSchema dictionary
 ## (inventory + structures + resources); this store splits and joins it.
 
 const JOURNAL := "journal.json"
+const JOURNAL_VERSION := 2
 const JOURNAL_TMP := "journal.json.tmp"
-const LOCK := "world.lock"
 const LEGACY_BASE := "save"
 const WORLD_BASE := "world"
-const LOCK_STALE_SECONDS := 15
+const LOCK_STALE_SECONDS := 15   ## no heartbeat this long = holder presumed dead
 const LOCK_HEARTBEAT_SECONDS := 5.0
 
 var dir_path: String
 var player_id: String
-var holder := ""            ## who holds the lock (set by acquire_lock)
+var holder := ""            ## display name of the lock holder (set by acquire_lock)
 ## Test hook: stop after this commit step to simulate a crash:
 ## "journal" (after 1), "world" (after the world file), "player" (after all files, before 3).
 var crash_after := ""
@@ -56,53 +60,143 @@ func _player_base() -> String:
 
 
 # ---------------------------------------------------------------- lock
+# Single writer per world directory, built only from operations the OS makes atomic:
+#   * acquire = make_dir("world.lock"): exactly one process can create it, even when
+#     several try at the same instant (tested with real processes, lock_race_cli.gd)
+#   * owner.json inside it names the holder by a random token + generation number
+#   * stale takeover (no heartbeat for LOCK_STALE_SECONDS) = rename the whole directory
+#     aside (only one renamer can succeed), then make_dir again
+#   * every save takes a short commit mutex (make_dir "world.commit"), re-checks
+#     ownership inside it, and re-checks again before EACH file write; a holder that
+#     lost the lock (paused, then taken over) is refused at every one of those points
+# Residual, documented (docs/SAVE_RECOVERY.md): a process frozen for more than
+# COMMIT_STALE_SECONDS in the middle of ONE file write, whose commit mutex is then
+# broken, can finish that single write after resuming. Plain files cannot fence that;
+# it needs storage that checks the token (a G4+ server/database question).
+# PIDs are recorded for people reading the file but never used for decisions
+# (PID reuse would make them unreliable).
 
-## Returns {"ok", "reason"}. Refuses while another holder's heartbeat is fresh.
-## A stale lock (no heartbeat for LOCK_STALE_SECONDS) is taken over, with a note.
+const LOCK_DIR := "world.lock"
+const LOCK_OWNER := "owner.json"
+const COMMIT_DIR := "world.commit"
+const GENERATION_FILE := "lock.generation"
+const COMMIT_STALE_SECONDS := 60
+
+var token := ""
+var generation := 0
+
+
+static func _random_hex(n: int) -> String:
+	var b := PackedByteArray()
+	for i in n:
+		b.append(randi() % 256)
+	return b.hex_encode()
+
+
+func _owner_path() -> String:
+	return _p(LOCK_DIR).path_join(LOCK_OWNER)
+
+
+func _read_json(path: String) -> Dictionary:
+	if not FileAccess.file_exists(path):
+		return {}
+	var j: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	return j if typeof(j) == TYPE_DICTIONARY else {"unreadable": true}
+
+
+func _write_json(path: String, d: Dictionary) -> bool:
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f == null:
+		return false
+	f.store_string(JSON.stringify(d))
+	f.close()
+	return true
+
+
+## Returns {"ok", "reason", "took_over"}.
 func acquire_lock(p_holder: String, now: int) -> Dictionary:
-	var existing := _read_lock()
-	if not existing.is_empty() and existing.get("holder") != p_holder:
-		var age := now - int(existing.get("heartbeat", 0))
+	if holds_lock():
+		return {"ok": true, "reason": "", "took_over": false}
+	var took_over := false
+	if DirAccess.make_dir_absolute(_p(LOCK_DIR)) != OK:
+		var owner := _read_json(_owner_path())
+		var age: int
+		if owner.is_empty() or owner.has("unreadable"):
+			# created but owner not written yet (or damaged): judge by the directory's age
+			age = int(Time.get_unix_time_from_system()) - int(FileAccess.get_modified_time(_p(LOCK_DIR)))
+		else:
+			age = now - int(owner.get("heartbeat", 0))
 		if age < LOCK_STALE_SECONDS:
-			return {"ok": false, "reason": "LockedByOther", "holder": existing.get("holder"), "age": age}
+			return {"ok": false, "reason": "LockedByOther", "holder": owner.get("name", "?"), "age": age}
+		var aside := "%s.stale-%d-%s" % [LOCK_DIR, now, _random_hex(4)]
+		if DirAccess.rename_absolute(_p(LOCK_DIR), _p(aside)) != OK:
+			return {"ok": false, "reason": "LockRace"}
+		if DirAccess.make_dir_absolute(_p(LOCK_DIR)) != OK:
+			return {"ok": false, "reason": "LockRace"}
+		took_over = true
+	token = _random_hex(16)
 	holder = p_holder
-	var r := _write_lock(now)
-	if not r:
+	generation = int(FileAccess.get_file_as_string(_p(GENERATION_FILE)).to_int()) + 1
+	var gf := FileAccess.open(_p(GENERATION_FILE), FileAccess.WRITE)
+	if gf != null:
+		gf.store_string(str(generation))
+		gf.close()
+	if not _write_owner(now):
 		return {"ok": false, "reason": "LockWriteFailed"}
-	return {"ok": true, "reason": "", "took_over": not existing.is_empty() and existing.get("holder") != p_holder}
+	return {"ok": true, "reason": "", "took_over": took_over, "generation": generation}
 
 
-func heartbeat(now: int) -> bool:
-	var existing := _read_lock()
-	if holder == "" or existing.get("holder") != holder:
-		return false # lost the lock (someone took it over): stop writing
-	return _write_lock(now)
-
-
-func release_lock() -> void:
-	if holder != "" and _read_lock().get("holder") == holder:
-		DirAccess.remove_absolute(_p(LOCK))
-	holder = ""
+func _write_owner(now: int) -> bool:
+	return _write_json(_owner_path(), {"name": holder, "token": token, "generation": generation,
+		"pid": OS.get_process_id(), "heartbeat": now})
 
 
 func holds_lock() -> bool:
-	return holder != "" and _read_lock().get("holder") == holder
-
-
-func _read_lock() -> Dictionary:
-	if not FileAccess.file_exists(_p(LOCK)):
-		return {}
-	var j: Variant = JSON.parse_string(FileAccess.get_file_as_string(_p(LOCK)))
-	return j if typeof(j) == TYPE_DICTIONARY else {"holder": "?unreadable", "heartbeat": 0}
-
-
-func _write_lock(now: int) -> bool:
-	var f := FileAccess.open(_p(LOCK), FileAccess.WRITE)
-	if f == null:
+	if token == "":
 		return false
-	f.store_string(JSON.stringify({"holder": holder, "pid": OS.get_process_id(), "heartbeat": now}))
-	f.close()
-	return true
+	var owner := _read_json(_owner_path())
+	return owner.get("token") == token and int(owner.get("generation", -1)) == generation
+
+
+func heartbeat(now: int) -> bool:
+	if not holds_lock():
+		return false # lost the lock (taken over): stop writing
+	return _write_owner(now)
+
+
+func release_lock() -> void:
+	if holds_lock():
+		DirAccess.remove_absolute(_owner_path())
+		DirAccess.remove_absolute(_p(LOCK_DIR))
+	token = ""
+	holder = ""
+
+
+## Short mutex around one commit. Returns "" or a refusal reason.
+func _enter_commit(now: int) -> String:
+	if DirAccess.make_dir_absolute(_p(COMMIT_DIR)) != OK:
+		var info := _read_json(_p(COMMIT_DIR).path_join("by.json"))
+		var started := int(info.get("started", 0))
+		if info.is_empty() or now - started < COMMIT_STALE_SECONDS:
+			if info.is_empty() and int(Time.get_unix_time_from_system()) - int(FileAccess.get_modified_time(_p(COMMIT_DIR))) >= COMMIT_STALE_SECONDS:
+				pass # an old, empty commit directory from a crash: fall through to break it
+			else:
+				return "Busy: a save from %s is still being written" % str(info.get("name", "another game"))
+		var aside := "%s.stale-%d-%s" % [COMMIT_DIR, now, _random_hex(4)]
+		if DirAccess.rename_absolute(_p(COMMIT_DIR), _p(aside)) != OK or DirAccess.make_dir_absolute(_p(COMMIT_DIR)) != OK:
+			return "CommitRace"
+	_write_json(_p(COMMIT_DIR).path_join("by.json"), {"name": holder, "token": token, "started": now})
+	if not holds_lock():
+		_leave_commit()
+		return "no lock: another process took over this world"
+	return ""
+
+
+func _leave_commit() -> void:
+	var info := _read_json(_p(COMMIT_DIR).path_join("by.json"))
+	if info.get("token") == token:
+		DirAccess.remove_absolute(_p(COMMIT_DIR).path_join("by.json"))
+		DirAccess.remove_absolute(_p(COMMIT_DIR))
 
 
 # ---------------------------------------------------------------- split / join
@@ -142,7 +236,9 @@ static func join(world: Dictionary, player: Dictionary) -> Dictionary:
 # ---------------------------------------------------------------- save
 
 ## Returns {"ok", "reason"}. Refuses without the lock or for invalid data.
-func save(combined: Dictionary) -> Dictionary:
+func save(combined: Dictionary, now: int = -1) -> Dictionary:
+	if now < 0:
+		now = int(Time.get_unix_time_from_system())
 	if not holds_lock():
 		return {"ok": false, "reason": "no lock: another process may own this world"}
 	var problem := SaveSchema.check_invariants(combined)
@@ -154,8 +250,20 @@ func save(combined: Dictionary) -> Dictionary:
 		var p := SaveSchema.check_invariants(files[base])
 		if p != "":
 			return {"ok": false, "reason": "split %s invalid: %s" % [base, p]}
-	# 1. commit point
-	var text := JSON.stringify({"v": 1, "files": files})
+	var entered := _enter_commit(now)
+	if entered != "":
+		return {"ok": false, "reason": entered}
+	var r := _commit(files)
+	if crash_after == "":
+		_leave_commit() # a simulated crash leaves the mutex behind, like a real one
+	return r
+
+
+func _commit(files: Dictionary) -> Dictionary:
+	# 1. commit point. The file contents travel as one JSON string with its SHA-256, so
+	# load can tell an intact journal from a damaged one before using any of it.
+	var files_json := JSON.stringify(files)
+	var text := JSON.stringify({"v": JOURNAL_VERSION, "files_json": files_json, "sha256": files_json.sha256_text()})
 	var f := FileAccess.open(_p(JOURNAL_TMP), FileAccess.WRITE)
 	if f == null:
 		return {"ok": false, "reason": "cannot open journal temp"}
@@ -188,12 +296,67 @@ func _apply(files: Dictionary, allow_crash: bool) -> Dictionary:
 		if base != WORLD_BASE:
 			order.append(base)
 	for base in order:
+		if not holds_lock():
+			return {"ok": false, "reason": "lost the lock during the save; stopped before %s" % base}
 		var r := LocalSaveBackend.new(dir_path, base).save(files[base])
 		if not r["ok"]:
 			return {"ok": false, "reason": "%s: %s" % [base, r["reason"]]}
 		if allow_crash and crash_after == "world" and base == WORLD_BASE:
 			return {"ok": false, "reason": "simulated crash after world file"}
 	return {"ok": true, "reason": ""}
+
+
+# ---------------------------------------------------------------- journal check / diagnosis
+
+## Read-only. {"ok", "reason", "files"}: ok only if the journal is the current version,
+## its hash matches, and every document in it is a valid save for a known file.
+func read_journal() -> Dictionary:
+	var bad := func(reason: String) -> Dictionary:
+		return {"ok": false, "reason": reason, "files": {}}
+	var text := FileAccess.get_file_as_string(_p(JOURNAL))
+	if text.is_empty():
+		return bad.call("empty or unreadable")
+	var j: Variant = JSON.parse_string(text)
+	if typeof(j) != TYPE_DICTIONARY:
+		return bad.call("not a JSON object (truncated or corrupt)")
+	if j.get("v") != JOURNAL_VERSION and not (typeof(j.get("v")) == TYPE_FLOAT and int(j["v"]) == JOURNAL_VERSION):
+		return bad.call("unknown journal version %s" % str(j.get("v")))
+	if typeof(j.get("files_json")) != TYPE_STRING or typeof(j.get("sha256")) != TYPE_STRING:
+		return bad.call("missing fields")
+	if j["files_json"].sha256_text() != j["sha256"]:
+		return bad.call("checksum mismatch")
+	var files: Variant = JSON.parse_string(j["files_json"])
+	if typeof(files) != TYPE_DICTIONARY or files.is_empty():
+		return bad.call("no files")
+	for base in files:
+		if not (base == WORLD_BASE or str(base).begins_with("player_")):
+			return bad.call("unknown file %s" % str(base))
+		var doc: Variant = files[base]
+		if typeof(doc) != TYPE_DICTIONARY:
+			return bad.call("%s is not a document" % base)
+		# save() only journals documents that already pass the invariants, so one that
+		# needs migration or repair was not written by save(): damage, not data.
+		var problem := SaveSchema.check_invariants(doc)
+		if problem != "":
+			return bad.call("%s fails the save schema (%s)" % [base, problem])
+		var q_before: int = doc["quarantine"].size()
+		var n := SaveSchema.normalize(doc, 0) # here it only converts JSON floats back to ints
+		if not n["ok"] or doc["quarantine"].size() != q_before:
+			return bad.call("%s needed repair" % base)
+	return {"ok": true, "reason": "", "files": files}
+
+
+## Read-only report of every file in the world directory, for a person deciding how to
+## recover (docs/SAVE_RECOVERY.md). Changes nothing.
+func diagnose() -> Dictionary:
+	var report := {"dir": dir_path, "files": {}, "journal": "none"}
+	for f in DirAccess.get_files_at(dir_path):
+		var text := FileAccess.get_file_as_string(_p(f))
+		report["files"][f] = {"bytes": text.length(), "sha256": text.sha256_text()}
+	if FileAccess.file_exists(_p(JOURNAL)):
+		var r := read_journal()
+		report["journal"] = "intact" if r["ok"] else "damaged: " + r["reason"]
+	return report
 
 
 # ---------------------------------------------------------------- load
@@ -208,35 +371,24 @@ func load_save(now: int) -> Dictionary:
 	if not holds_lock():
 		return fail.call("no lock: another process may own this world")
 
-	# a committed journal wins: replay it
+	# a committed journal wins: replay it. A journal that exists but cannot be proven
+	# intact FAILS CLOSED: nothing is moved, replayed or written, the world does not open.
+	# (The data files may be half old / half new; only the journal knows which.)
 	if FileAccess.file_exists(_p(JOURNAL)):
-		var j: Variant = JSON.parse_string(FileAccess.get_file_as_string(_p(JOURNAL)))
-		var valid: bool = typeof(j) == TYPE_DICTIONARY and j.get("v") == 1 and typeof(j.get("files")) == TYPE_DICTIONARY
-		if valid:
-			var files: Dictionary = j["files"]
-			for base in files:
-				if typeof(files[base]) != TYPE_DICTIONARY:
-					valid = false
-					break
-				var doc: Dictionary = files[base]
-				SaveSchema.migrate(doc)
-				SaveSchema.normalize(doc, now)
-				if SaveSchema.check_invariants(doc) != "":
-					valid = false
-					break
-		if valid:
-			var applied := _apply(j["files"], false)
-			if not applied["ok"]:
-				return fail.call("journal replay failed: " + applied["reason"])
-			DirAccess.remove_absolute(_p(JOURNAL))
-			notes.append("replayed journal from an interrupted save")
-			source = "journal"
-		else:
-			# the journal is renamed into place only after a full read-back, so a broken one
-			# means outside damage: keep it aside, never apply part of it
-			var aside := "%s.corrupt-%d" % [JOURNAL, now]
-			DirAccess.rename_absolute(_p(JOURNAL), _p(aside))
-			notes.append("journal unreadable; moved to %s and ignored" % aside)
+		var check := read_journal()
+		if not check["ok"]:
+			return fail.call("JournalDamaged: %s. Nothing was changed. See docs/SAVE_RECOVERY.md." % check["reason"])
+		var entered := _enter_commit(now)
+		if entered != "":
+			return fail.call(entered)
+		var applied := _apply(check["files"], false)
+		if not applied["ok"]:
+			_leave_commit()
+			return fail.call("journal replay failed: " + applied["reason"])
+		DirAccess.remove_absolute(_p(JOURNAL))
+		_leave_commit()
+		notes.append("replayed journal from an interrupted save")
+		source = "journal"
 	if FileAccess.file_exists(_p(JOURNAL_TMP)):
 		notes.append("ignored %s (never committed)" % JOURNAL_TMP)
 
@@ -262,7 +414,7 @@ func load_save(now: int) -> Dictionary:
 				notes.append(n)
 			if not old["ok"]:
 				return fail.call("G2 save could not be loaded for migration: " + old["reason"])
-			var s := save(old["data"])
+			var s := save(old["data"], now)
 			if not s["ok"]:
 				return fail.call("migration write failed: " + s["reason"])
 			notes.append("migrated G2 save.json to world.json + %s.json (save.json kept as a backup)" % _player_base())

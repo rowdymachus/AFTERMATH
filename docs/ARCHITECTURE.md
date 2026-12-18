@@ -58,9 +58,13 @@ Invariants for every action:
   rename) -> write the files -> remove the journal. Load replays a journal if present,
   so a crash can never leave the world from one save and the player from another
   (tests X04-X08; conservation check planks + 4 x walls).
-- `world.lock` {holder, pid, heartbeat}: one game/server per world directory. Heartbeat
-  every 5 s; a lock older than 15 s is stale and may be taken over (logged). A holder
-  that lost its lock stops saving (X03, SL75-SL79).
+- `world.lock/` (a directory; creating it is atomic) with owner.json {name, token,
+  generation, heartbeat}: one game/server per world directory. Heartbeat every 5 s; no
+  heartbeat for 15 s = stale, taken over by an atomic rename (old lock kept aside).
+  Every save takes `world.commit/` (also a directory) and re-checks ownership inside it
+  and before each file. Residual and recovery: docs/SAVE_RECOVERY.md.
+- A journal that exists but cannot be proven intact (SHA-256, version, valid documents)
+  FAILS CLOSED: nothing changes, the world does not open (X08: 21 cases).
 - The G2 `save.json` is migrated once (into the split files) and kept untouched as a
   backup. A broken G2 save refuses to start and nothing is written (X09, X10).
 - A player file without a world file refuses to start (X11).

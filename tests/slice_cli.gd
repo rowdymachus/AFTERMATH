@@ -49,6 +49,10 @@ func _frames(n: int) -> void:
 func _clean_dir() -> void:
 	DirAccess.make_dir_recursive_absolute(SAVE_DIR)
 	var d := DirAccess.open(SAVE_DIR)
+	for sub in d.get_directories(): # world.lock/, world.commit/ and their stale copies
+		for f in DirAccess.get_files_at(SAVE_DIR.path_join(sub)):
+			DirAccess.remove_absolute(SAVE_DIR.path_join(sub).path_join(f))
+		DirAccess.remove_absolute(SAVE_DIR.path_join(sub))
 	for f in d.get_files():
 		d.remove(f)
 
@@ -406,10 +410,10 @@ func _run() -> void:
 	check(not m11.started and "another game" in m11.world.load_error, "second game on the same world refused (%s)" % m11.world.load_error)
 	m11.queue_free()
 	await _frames(2)
-	check(FileAccess.file_exists(SAVE_DIR.path_join("world.lock")), "the refused game did not remove the first game's lock")
+	check(DirAccess.dir_exists_absolute(SAVE_DIR.path_join("world.lock")), "the refused game did not remove the first game's lock")
 	m10.queue_free()
 	await _frames(2)
-	check(not FileAccess.file_exists(SAVE_DIR.path_join("world.lock")), "lock released when the game closes")
+	check(not DirAccess.dir_exists_absolute(SAVE_DIR.path_join("world.lock")), "lock released when the game closes")
 	var m12: Node = await _load_main()
 	check(m12.started, "the world opens again after the first game closed")
 	m12.queue_free()

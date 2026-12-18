@@ -40,8 +40,19 @@ Setup: committed state A = 8 planks, 0 walls; the failing save writes state B = 
 | X04 | crash right after the journal commit | old world, old player, journal | B (replayed) | yes |
 | X05 | crash after world file, before player file | NEW world (1 wall), OLD player (8 planks) = a dupe on disk, + journal | B (replayed) | yes |
 | X06 | crash after both files, before journal removal | new world, new player, journal | B (replay is idempotent) | yes |
-| X08 | journal.json damaged from outside | files of A, broken journal | A; journal moved to .corrupt-<t>, never applied in part | yes |
+| X08 | journal.json damaged (malformed, truncated, empty, missing fields, wrong version, checksum mismatch, invalid document) x data files old / partial / new = 21 cases | unchanged | **refused (JournalDamaged), every file byte-identical**; diagnose() reports the damage (fail closed, docs/SAVE_RECOVERY.md) | n/a - not opened |
+| X13 | intact journal (valid SHA-256) after a crash between files | new world, old player, journal | B (replayed) | yes |
+| X14 | a frozen holder's commit mutex | lock stale, commit young | Busy until the mutex is 60 s old, then B; the resumed old holder is refused | yes |
 | X12 | invalid data | unchanged | A; no journal written | yes |
+
+Lock tests: X03 (paused holder resumes after takeover: heartbeat, save and load all
+refused), X15 (owner file replaced: refused without overwriting the other owner),
+tests/lock_race.sh (8 real processes on a free lock and on a stale lock: exactly one wins
+each time; a planted non-atomic acquire let 8 and 4 win and the script failed).
+
+**Scope of these results:** simulated process crashes (hooks) and real concurrent
+processes on Linux. NOT power-loss durability (no fsync), NOT Windows (pending), NOT a
+process killed at every instruction (G3.2 plans real process kills).
 
 Every per-file write inside the journal still uses the LocalSaveBackend rules above (M01-M11).
 Planted-bug check: with the journal replay removed, X05 loads "8 planks, 1 walls" (a dupe)
