@@ -12,9 +12,18 @@ extends RefCounted
 ## Server -> client: welcome · result {seq, ok, reason} · world · inventory · correct {pos}
 ##                   · players · refuse {reason}
 ## The intent payload is exactly the G2 intent dictionary; GameSession validates it.
+##
+## TRANSPORT CONTRACT (for the ENet adapter, G3.0): client->server packets for one peer
+## are delivered on ONE reliable, ordered channel, each packet exactly once, in send
+## order, never merged or split. The adapter hands every packet, unmodified and in
+## order, to that peer's PeerGuard.admit() and processes "handle" results in the same
+## order before admitting the next packet. The sequence policy below relies on this: a
+## gap can only come from a buggy or forged client, never from the network. Moves may
+## use an unreliable channel; they carry no seq and are judged by MovementRules.
 
 const VERSION := 1
-const MAX_C2S_BYTES := 2048          ## any client packet larger than this is dropped unread
+const MAX_C2S_BYTES := 2048          ## ENCODED bytes (UTF-8); larger packets are dropped unread
+const LOG_INTERVAL := 10.0           ## at most one protocol log line per peer per interval
 const MAX_S2C_BYTES := 4 * 1024 * 1024
 const NAME_MAX := 24
 const KEY_MIN := 32
@@ -210,6 +219,10 @@ static func decode_s2c(bytes: PackedByteArray) -> Dictionary:
 ##   "drop"       -> ignore (counted as a strike)
 ##   "disconnect" -> close the connection (d.reason)
 class PeerGuard:
+	## Everything that was not handled, counted by reason. Reasons are fixed constants
+	## (never text from the packet), so this dictionary has a small fixed maximum size.
+	var counts := {}
+	var _last_log := -INF
 	var buckets := {}
 	var strikes: Array[float] = []
 	var greeted := false
@@ -227,7 +240,26 @@ class PeerGuard:
 		buckets[kind] = [tokens - 1.0, now]
 		return true
 
+	func _count(reason: String) -> void:
+		counts[reason] = int(counts.get(reason, 0)) + 1
+
+	## At most one line per LOG_INTERVAL summarising what was refused since the last
+	## line; "" when there is nothing new or it is too soon. Log output is therefore
+	## bounded by time, not by how much garbage a peer sends.
+	func take_log_line(now: float) -> String:
+		if counts.is_empty() or now - _last_log < Protocol.LOG_INTERVAL:
+			return ""
+		var keys := counts.keys()
+		keys.sort()
+		var parts: Array[String] = []
+		for k in keys:
+			parts.append("%s=%d" % [k, counts[k]])
+		_last_log = now
+		counts.clear()
+		return "refused: " + ", ".join(parts)
+
 	func _strike(reason: String, now: float) -> Dictionary:
+		_count(reason)
 		strikes.append(now)
 		while strikes.size() > 0 and now - strikes[0] > Protocol.STRIKE_WINDOW:
 			strikes.pop_front()
@@ -249,6 +281,7 @@ class PeerGuard:
 		var d := Protocol.decode_c2s(bytes)
 		if not d["ok"]:
 			if d["reason"] == "Version" and not greeted:
+				_count("Version")
 				return {"action": "disconnect", "reason": "Version"}
 			return _strike(d["reason"], now)
 		var msg: Dictionary = d["msg"]
@@ -261,6 +294,7 @@ class PeerGuard:
 			greeted = true
 			return {"action": "handle", "msg": msg}
 		if not greeted:
+			_count("NoHello")
 			return {"action": "disconnect", "reason": "NoHello"}
 		if kind != "intent":
 			if not _take(kind, now):
@@ -275,8 +309,12 @@ class PeerGuard:
 			return _strike("SeqGap", now)
 		if not _take("intent", now):
 			var limited := {"seq": seq, "ok": false, "reason": "RateLimited"}
+			_count("RateLimited:intent")
 			remember(seq, limited, now)
-			var s := _strike("RateLimited:intent", now)
+			strikes.append(now)
+			while strikes.size() > 0 and now - strikes[0] > Protocol.STRIKE_WINDOW:
+				strikes.pop_front()
+			var s := {"action": "reply"} if strikes.size() < Protocol.STRIKE_LIMIT else {"action": "disconnect", "reason": "TooManyBadMessages (last: RateLimited:intent)"}
 			if s["action"] == "disconnect":
 				return s
 			return {"action": "reply", "result": limited}

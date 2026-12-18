@@ -2,8 +2,10 @@ class_name StoreAuthority
 extends RefCounted
 ## Which role this PROCESS plays, decided once at startup (G3 server boundary).
 ##   "server"      the authoritative server: the only role that may open a world store
-##   "standalone"  the G2 single-process game (server + client in one process); kept
-##                 until the networked client replaces it, then removed
+##   "standalone"  TEMPORARY legacy mode: the G2 single-process game (server + client in
+##                 one process). It is NOT the authoritative networked architecture, gets
+##                 no network transport, and is removed once the networked client can
+##                 play the whole Heartland slice through the server (removal condition).
 ##   "client"      a networked client: never opens world, player or journal files
 ## A role can be claimed once; a later claim of a DIFFERENT role is refused, so client
 ## code cannot promote itself. SplitSaveStore checks may_open_store() in its constructor

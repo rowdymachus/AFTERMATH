@@ -46,7 +46,13 @@ Invariants for every action:
 - ClientMain and future scripts/net/client* contain no reference to the store, backend,
   session, world adapter or file access (scanned by B03).
 - ServerMain opens one world for its lifetime: lock -> load -> (first save of a new world)
-  -> heartbeat -> orderly stop (save if dirty, release). Exit codes: 0 stop, 2 owned by a
+  -> heartbeat -> graceful stop (refuse new work, save if dirty, release).
+- Graceful stop trigger (supported, every OS): the stop file `<world dir>.stop` (or
+  --stop-file). OS signals are NOT graceful: SIGTERM/SIGKILL end the process without a
+  final save; that is the crash path (next server takes over the dead lock and loads the
+  last saved state). Both are tested separately in tests/server_boundary.sh.
+- `standalone` is a TEMPORARY legacy mode (the G2 single-process game); it gets no
+  network transport and is removed once the networked client plays the whole slice. Exit codes: 0 stop, 2 owned by a
   live process, 3 load refused (nothing written), 4 bad args, 5 lost the lock.
 - Separate-process evidence: tests/server_boundary.sh (Linux): server opens + owns,
   client leaves the world tree byte-identical, second server refused and changes
@@ -54,7 +60,14 @@ Invariants for every action:
 
 ## Network protocol v0 (G3.0) - scripts/rules/protocol.gd (pure; no sockets yet)
 - One JSON object per packet with "v" (=1) and "type". JSON: safe to parse (no object
-  decoding), easy to log/fuzz. Client packets over 2 KB are dropped unread.
+  decoding), easy to log/fuzz. Client packets over 2048 ENCODED UTF-8 bytes are dropped
+  unread (P11: multi-byte text is measured in bytes).
+- Transport contract: one reliable ordered channel per peer for client->server, each
+  packet exactly once, in order, handed unmodified to PeerGuard.admit(); "handle" results
+  processed before the next packet (P14). Only an answered RateLimited consumes a seq;
+  every other refusal leaves the expected seq unchanged (P12).
+- Logging: refusals are counted by constant reason names (never packet text) and
+  summarised at most once per 10 s per peer; floods disconnect (P13).
 - C2S: hello {name, key} · intent {seq, intent} · move {t, pos[3], on_floor} · bye.
   S2C: welcome · result · world · inventory · correct · players · refuse.
 - Structure bounds before any field is read: depth <= 6, <= 32 entries per array/object,

@@ -18,7 +18,9 @@ const SPAWN := Vector3(0, 0, -2)
 func _ready() -> void:
 	# Process role (G3 boundary). "--server": authoritative server only, no scene.
 	# "--client": networked client, never touches world files. Default: the G2
-	# single-process game ("standalone"), kept until the networked client replaces it.
+	# single-process game ("standalone") - a TEMPORARY legacy mode that opens the store in
+	# its own process. It is not the networked architecture and never gets a network
+	# transport; it is removed once the networked client plays the full slice via a server.
 	var args := OS.get_cmdline_user_args()
 	if "--server" in args:
 		var srv := ServerMain.new()

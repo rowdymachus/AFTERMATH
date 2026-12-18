@@ -2,7 +2,13 @@ class_name ServerMain
 extends Node
 ## Authoritative server process (G3.0). Started with
 ##   godot --headless --path <project> -- --server --world <absolute dir> [--run-seconds N]
-##        [--stop-file <path>] [--seed-planks N]
+##        [--stop-file <path>] [--seed-planks N] [--test-add-planks N]
+## Graceful stop (the supported trigger): create the stop file, by default
+## "<world dir>.stop" next to the world folder. The server then refuses new work, saves
+## if anything changed, releases its lock and exits 0. Works the same on every OS.
+## OS signals are NOT a graceful stop: SIGTERM/SIGKILL end the process without a save
+## (tested in tests/server_boundary.sh as the crash path: the next server takes over the
+## dead owner's lock and loads the last saved state).
 ## It is the ONLY role that opens a world store, and it keeps the store (and its lock)
 ## for its whole lifetime: load once at start, save on orderly shutdown, heartbeat while
 ## running. Exit codes: 0 orderly stop, 2 world locked by another live process,
@@ -19,7 +25,7 @@ var _stopping := false
 
 
 static func parse_args(args: PackedStringArray) -> Dictionary:
-	var out := {"world": "", "run_seconds": -1.0, "stop_file": "", "seed_planks": 0}
+	var out := {"world": "", "run_seconds": -1.0, "stop_file": "", "seed_planks": 0, "test_add_planks": 0}
 	var i := 0
 	while i < args.size():
 		var a := args[i]
@@ -29,6 +35,7 @@ static func parse_args(args: PackedStringArray) -> Dictionary:
 			"--run-seconds": out["run_seconds"] = v.to_float(); i += 1
 			"--stop-file": out["stop_file"] = v; i += 1
 			"--seed-planks": out["seed_planks"] = v.to_int(); i += 1
+			"--test-add-planks": out["test_add_planks"] = v.to_int(); i += 1
 		i += 1
 	return out
 
@@ -64,7 +71,12 @@ func _ready() -> void:
 			store.release_lock()
 			_exit(3, "first save failed: %s" % first["reason"])
 			return
-	_stop_file = a["stop_file"]
+	if a["test_add_planks"] > 0: # test-only: a change that only the final save can persist
+		InventoryRules.add(session.save["inventory"], "plank", a["test_add_planks"])
+		session.dirty = true
+	_stop_file = a["stop_file"] if a["stop_file"] != "" else world_dir.trim_suffix("/") + ".stop"
+	if FileAccess.file_exists(_stop_file):
+		DirAccess.remove_absolute(_stop_file) # a leftover request from an earlier run, not for us
 	if a["run_seconds"] > 0.0:
 		_deadline = Time.get_ticks_msec() / 1000.0 + a["run_seconds"]
 	print("[server] ready world=%s source=%s generation=%d planks=%d walls=%d" % [world_dir, loaded["source"],
@@ -81,13 +93,21 @@ func _process(delta: float) -> void:
 			_exit(5, "lost the world lock; stopping without writing")
 			return
 	var stop_now := _deadline > 0.0 and Time.get_ticks_msec() / 1000.0 >= _deadline
-	if _stop_file != "" and FileAccess.file_exists(_stop_file):
+	if FileAccess.file_exists(_stop_file):
 		stop_now = true
 	if stop_now:
 		shutdown()
 
 
-## Orderly stop: save if anything changed, release the lock, exit 0.
+## The server's door for client requests (the network adapter will call this).
+## Refused once shutdown has begun, so nothing lands after the final save.
+func request(intent: Variant) -> Dictionary:
+	if _stopping or session == null:
+		return {"ok": false, "reason": "ShuttingDown"}
+	return session.handle_intent(intent)
+
+
+## Orderly stop: refuse new work, save if anything changed, release the lock, exit 0.
 func shutdown() -> void:
 	if _stopping:
 		return
@@ -96,6 +116,8 @@ func shutdown() -> void:
 		var r := store.save(session.save)
 		print("[server] final save ok=%s %s" % [r["ok"], r.get("reason", "")])
 	store.release_lock()
+	if FileAccess.file_exists(_stop_file):
+		DirAccess.remove_absolute(_stop_file)
 	print("[server] stopped, lock released")
 	get_tree().quit(0)
 

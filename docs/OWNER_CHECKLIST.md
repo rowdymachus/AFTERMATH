@@ -1,6 +1,10 @@
 # Owner checklist (when the PC is on) - about 10 minutes
 
-Nothing here has been run on the owner's PC yet. Results go in Notion as
+Nothing here has been run on the owner's PC yet.
+
+Note: pressing F5 runs the **standalone** mode (the G2 single-process game). That is a
+temporary local mode, not the networked server/client architecture, which is still being
+built and tested in the cloud. Do not try to run two game clients on this PC. Results go in Notion as
 "owner-verified", separate from the cloud test results.
 
 0. **Back up first.** Copy the whole Documents\aftermath folder (for example to
@@ -13,7 +17,7 @@ Nothing here has been run on the owner's PC yet. Results go in Notion as
    (Optional: `certutil -hashfile <path to Godot_v4.8-stable_win64.exe.zip> SHA512`,
    compare with docs/WINDOWS_CHECK.md.)
 3. **Tests:** open `tests/TestRunner.tscn`, press **F6**. Expect
-   `AFTERMATH tests: 144 passed, 0 failed (11 files)` in the Output panel.
+   `AFTERMATH tests: 148 passed, 0 failed (11 files)` in the Output panel.
    Copy the last lines if anything fails.
 4. **Play once:** press **F5**. (Actions are refused for the first 1.5 s after start.)
    - Walk to the grey rack, look at it, **E** (axe).

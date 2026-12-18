@@ -198,3 +198,124 @@ func test_p07_server_messages_are_shape_checked_on_the_client() -> bool:
 	check_eq(Protocol.decode_s2c(_raw("nope"))["reason"], "NotJson")
 	check_eq(Protocol.decode_s2c(_raw("{\"v\":2,\"type\":\"result\"}"))["reason"], "Version")
 	return true
+
+
+func test_p11_byte_cap_counts_utf8_bytes_not_characters() -> bool:
+	# 700 x "ğ" = 700 characters but 1400 bytes: under the byte cap, so the packet is
+	# parsed and then refused by the structure bounds (string > 128 characters).
+	var mid := Protocol.encode({"type": "hello", "name": "ğ".repeat(700), "key": KEY})
+	check(mid.size() < Protocol.MAX_C2S_BYTES, "setup: %d bytes" % mid.size())
+	check_eq(Protocol.decode_c2s(mid)["reason"], "Bounds", "parsed, then bounded:")
+	# 1100 x "ğ" = 1100 characters (under 2048) but 2200+ bytes: dropped BEFORE parsing
+	var big := Protocol.encode({"type": "hello", "name": "ğ".repeat(1100), "key": KEY})
+	check(big.size() > Protocol.MAX_C2S_BYTES and "ğ".repeat(1100).length() < Protocol.MAX_C2S_BYTES, "setup")
+	check_eq(Protocol.decode_c2s(big)["reason"], "TooLarge", "UTF-8 bytes, not characters:")
+	# 4-byte characters (emoji): 520 of them are 2080 bytes
+	check_eq(Protocol.decode_c2s(("{\"v\":1,\"type\":\"bye\",\"x\":\"" + "😀".repeat(520) + "\"}").to_utf8_buffer())["reason"], "TooLarge", "emoji:")
+	# invalid UTF-8 bytes are not JSON
+	var junk := PackedByteArray([0x7b, 0xff, 0xfe, 0x7d])
+	check(not Protocol.decode_c2s(junk)["ok"], "invalid UTF-8 refused")
+	return true
+
+
+func test_p12_only_rate_limited_consumes_a_seq() -> bool:
+	# Every way a packet can be refused, sent while seq 3 is the next expected one.
+	var make := func() -> Protocol.PeerGuard:
+		var g := _greeted()
+		_run(g, 1, 1.0)
+		_run(g, 2, 1.1)
+		return g
+	var rejections := {
+		"not_json": _raw("{nope"),
+		"too_large": _b({"type": "intent", "seq": 3, "intent": {"kind": "x".repeat(3000)}}),
+		"bounds": _b({"type": "intent", "seq": 3, "intent": {"kind": "x".repeat(200)}}),
+		"no_type": _raw("{\"v\":1,\"seq\":3}"),
+		"bad_version": _b({"type": "intent", "seq": 3, "intent": {}}).get_string_from_utf8().replace("\"v\":1", "\"v\":7").to_utf8_buffer(),
+		"unknown_type": _b({"type": "explode", "seq": 3}),
+		"bad_seq_type": _b({"type": "intent", "seq": "3", "intent": {}}),
+		"bad_intent_shape": _b({"type": "intent", "seq": 3, "intent": "harvest"}),
+		"gap": _intent(4),
+		"stale": _intent(1),
+		"second_hello": _b({"type": "hello", "name": "x", "key": KEY}),
+		"move_ok_no_seq": _b({"type": "move", "t": 1.0, "pos": [0, 0, 0], "on_floor": true}),
+	}
+	for name in rejections:
+		var g: Protocol.PeerGuard = make.call()
+		var d := g.admit(rejections[name], 1.2)
+		check_eq(g.highest_seq, 2, "%s (%s) advanced the seq:" % [name, _why(d)])
+		check_eq(_run(g, 3, 1.3)["action"], "handle", "%s: seq 3 still expected" % name)
+	# the cached duplicate is replayed and also does not advance
+	var gd: Protocol.PeerGuard = make.call()
+	check_eq(gd.admit(_intent(2), 1.2)["action"], "replay")
+	check_eq(gd.highest_seq, 2, "replay does not advance:")
+	# and the one that does: an over-rate intent with the next seq
+	var gr: Protocol.PeerGuard = make.call()
+	var limited := {}
+	var at_seq := 0
+	for s in range(3, 40):   # all in the same instant until the bucket runs dry
+		var d := _run(gr, s, 1.3)
+		if d["action"] == "reply":
+			limited = d
+			at_seq = s
+			break
+	check(not limited.is_empty() and limited["result"]["reason"] == "RateLimited", "rate limited at some point: %s" % str(limited))
+	check_eq(gr.highest_seq, at_seq, "RateLimited consumes its seq:")
+	return true
+
+
+func test_p13_logging_and_counters_stay_bounded_under_sustained_abuse() -> bool:
+	var g := _greeted()
+	var lines := 0
+	var garbage := [_raw("x"), _raw("{"), _b({"type": "teleport"}), _intent(99), _b({"type": "hello", "name": "a", "key": KEY})]
+	# one bad packet every 0.6 s for 1200 s (under 20 strikes per 10 s, so no disconnect)
+	for i in 2000:
+		var now := i * 0.6
+		var d := g.admit(garbage[i % garbage.size()], now)
+		check(d["action"] != "disconnect", "a slow trickle must not disconnect")
+		if g.take_log_line(now) != "":
+			lines += 1
+	check(lines <= int(1200.0 / Protocol.LOG_INTERVAL) + 1, "log lines bounded by time: %d" % lines)
+	check(lines >= 50, "but refusals are still reported: %d" % lines)
+	check(g.counts.size() <= 16, "counter keys are a small fixed set: %s" % str(g.counts.keys()))
+	# reasons are constants, never packet text
+	var g2 := _greeted()
+	g2.admit(_raw("{\"v\":1,\"type\":\"secret-attacker-text\"}"), 0.0)
+	g2.admit(_b({"type": "intent", "seq": 1, "intent": {"kind": "x".repeat(200)}}), 0.1)
+	var line := g2.take_log_line(100.0)
+	check(not "attacker" in line and not "xxxx" in line, "no packet text in logs: %s" % line)
+	# a flood (many per second) disconnects instead of logging forever
+	var g3 := _greeted()
+	var last := ""
+	for i in 100:
+		last = g3.admit(_raw("x"), 1.0 + i * 0.001)["action"]
+		if last == "disconnect":
+			break
+	check_eq(last, "disconnect", "flood ends the connection:")
+	return true
+
+
+func test_p14_ordered_channel_adapter_contract() -> bool:
+	# A fake reliable ordered channel: the adapter admits packets one by one, in order,
+	# and handles each "handle" before the next packet. Accepted intents must be executed
+	# exactly once each, in seq order; resends are replayed, never re-executed.
+	var g := _greeted()
+	var channel: Array = []
+	for s in range(1, 8):
+		channel.append(_intent(s))
+	channel.insert(3, _intent(2))          # a resend after a lost ack
+	channel.append(_intent(5))             # another resend
+	var executed: Array = []
+	var replies: Array = []
+	var t := 10.0
+	for packet in channel:
+		t += 0.2
+		var d := g.admit(packet, t)
+		match d["action"]:
+			"handle":
+				executed.append(d["msg"]["seq"])
+				g.remember(d["msg"]["seq"], {"seq": d["msg"]["seq"], "ok": true}, t)
+			"replay", "reply":
+				replies.append(d["result"]["seq"])
+	check_eq(executed, [1, 2, 3, 4, 5, 6, 7], "each accepted intent executed once, in order:")
+	check_eq(replies, [2, 5], "resends answered from the cache:")
+	return true
