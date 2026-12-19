@@ -54,9 +54,12 @@ after=$(cd "$W3" && sha256sum world.json player_local.json)
   && ok "final save failed (read-only world folder): exit 7, reported" || bad "failed save: exit $cc $(tail -4 "$BASE/c.txt")"
 [ "$before" = "$after" ] && ok "the saved files are unchanged (no partial write)" || bad "files changed after a failed save"
 ls "$W3" | grep -q "\.tmp$" && bad "temp files left behind" || ok "no temp files left in the world folder"
-# what happens to the lock here is recorded, not asserted: the lock folder cannot be
-# removed from a read-only world folder
-[ -d "$W3/world.lock" ] && echo "  NOTE lock folder remained (world folder was read-only); next start: $(srv --world "$W3" --run-seconds 1 | grep -E 'ready|exit' | head -1)"
+# the lock folder cannot be removed from a read-only world folder; the server puts its
+# owner record back, so once the folder is writable again the next server can prove the
+# old owner gone and open the world by itself (no manual recovery)
+[ -f "$W3/world.lock/owner.json" ] && ok "lock folder kept WITH its owner record (not an empty, unknown lock)" || bad "lock left without owner record"
+n=$(srv --world "$W3" --run-seconds 1); nc=$?
+[ $nc -eq 0 ] && echo "$n" | grep -q "ready .*planks=2" && ok "next start takes over the dead owner's lock and loads the last saved state (2 planks)" || bad "next start: $nc $n"
 
 rm -rf "$BASE"
 if [ $fail -eq 0 ]; then echo "NONROOT STOP: PASS (user $(id -un))"; else echo "NONROOT STOP: FAIL"; fi

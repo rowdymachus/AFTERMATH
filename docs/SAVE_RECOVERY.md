@@ -29,23 +29,42 @@ no longer exists is cleared automatically by the next lock holder.
 ## "this world is open in another game" (LockedByOther)
 
 `world.lock/owner.json` names a process that is still running on this machine (even if
-frozen), a process on another machine, or cannot be read. The game never takes over such
-a lock. Close the other game. If you are sure nothing is using the world (for example the
-owner process shows as running only because its PID was reused by something else, or the
-lock came from another computer through a shared folder):
+frozen), a process on another machine, or it cannot be read. The game never takes over
+such a lock, and nothing here is automatic cleanup. A lock whose owner process is
+**proven gone on this same machine** is taken over by the next server by itself (old
+lock kept as `world.lock.dead-<time>-<id>`), so most people never need this section.
 
-**Before forcing: close every game and server that might use this world.** Forcing
-while one still runs lets two writers touch the same files. Then:
+### The tool: `force_unlock` (only for an owner proven dead)
 
 `SplitSaveStore.force_unlock(<world dir>, "I closed every game using this world")`
 
-It refuses without that exact phrase. It only moves lock directories aside (kept, with
-their owner files); world, player, journal and backup files are never touched (X21). If a
-journal is present, the next load decides about it (replays it if intact, refuses if not).
+- Refuses without that exact phrase.
+- **Refuses whatever the phrase** unless every recorded writer (the lock owner and any
+  `world.commit/by.json` writer) is proven gone on this machine. It answers:
+  - `OwnerAlive`: the process exists (running, frozen, or its PID was reused). Never forced.
+  - `OtherMachine`: the record comes from another computer. Cannot be checked from here.
+  - `OwnerUnknown`: no record, an unreadable one, or an odd one. Cannot be checked.
+- When it does proceed, it **first copies** every file of the world folder plus the
+  lock records into `<world>/recovery-<time>-<id>/`, then moves the lock folders aside
+  (kept, never deleted). World, player, journal and backup files are not changed (X21).
+  Tests: X16, X20, X21, X24 (live / frozen / unknown / other machine / live commit
+  writer all refused, nothing changed, no copy made).
 
-moves `world.lock/`, `world.commit/` and `world.lock.takeover/` aside (kept, not deleted).
-A lock whose owner process no longer exists on this machine is taken over automatically
-(old lock kept as `world.lock.dead-<time>-<id>`).
+### By hand (OtherMachine, OwnerUnknown, PID reuse): only after all of these
+
+1. **Copy the whole world folder** (including `world.lock/`) somewhere safe.
+2. **Prove nothing uses it**, on every computer that can reach this folder: close every
+   AFTERMATH game and server and check the task list (Windows: Task Manager, look for
+   Godot; Linux/macOS: `ps`). For the PID in `owner.json`, check what that process is.
+3. If you cannot establish this for certain (another computer you cannot check, a PID
+   you cannot identify): **stop**. Leave the world closed. Opening it is the unsafe option.
+4. Only then rename `world.lock` to `world.lock.manual-<date>` (do not delete it), and
+   the same for `world.commit` if present. Start the server; it decides about any
+   journal (replays if intact, refuses if not).
+
+Note: since the 2026-12-19 recovery change, a server whose lock folder cannot be removed at shutdown (for
+example a read-only world folder) puts its owner record back instead of leaving an empty
+lock folder, so the next server can prove it gone by itself (X25, tests/nonroot_stop.sh).
 
 ## What the lock does and does not guarantee
 
@@ -62,6 +81,6 @@ Guaranteed (tested with real processes on Linux, tests/lock_race.sh):
   save, inside the commit mutex and before each file.
 Not guaranteed / not verified:
 - Windows: the liveness check uses PowerShell Get-Process exit codes (language independent); not yet run on Windows (owner checklist).
-- PID reuse can make a dead owner look alive -> the game refuses (safe) -> force_unlock.
-- A lock from another machine (shared folder) is never judged -> force_unlock.
+- PID reuse can make a dead owner look alive -> the game refuses (safe); force_unlock refuses too -> by hand, see above.
+- A lock from another machine (shared folder) is never judged -> by hand, see above.
 - Power loss: no fsync or directory sync. Recovery covers process crashes.

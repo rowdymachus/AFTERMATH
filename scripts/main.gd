@@ -2,7 +2,9 @@ extends Node3D
 ## G2 greybox slice: ground, one oak, a sawhorse, a tool rack, the player.
 ## Built in code so the layout is reviewable as text. Temporary art.
 
-@export var save_dir := "user://saves/slot_1"
+## DEV slot for the G3 code. The owner's G2 save in saves/slot_1 is never opened or
+## migrated by this build (ChatGPT review 2026-12-19: never migrate the real save).
+@export var save_dir := "user://saves/g3_dev"
 
 var world: WorldAdapter
 var player: PlayerController

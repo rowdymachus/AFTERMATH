@@ -208,3 +208,25 @@ If the save cannot be loaded the game does not start and writes nothing.
   tests/net_client_cli.gd. Not covered yet: ServerMain.request() over the network
   (intents are not routed at all in this step), packet loss/reorder (loopback only),
   LAN, Windows/macOS.
+
+## Migration G2 -> split: why side by side, and which version is active
+
+- Decision (2026-12-19): the split files are written beside the G2 `save.json` in the
+  same folder, through the normal journal commit; no separate destination folder and
+  no separate switch step. The journal commit IS the atomic switch.
+- Which data is active after ANY interruption (the rule `load_save` follows, in order):
+  1. `journal.json` exists: intact -> replay it (split files win); damaged -> refuse.
+  2. `world.json` exists -> the split files are active; `save.json` is never read again.
+  3. no `world.json` but a `player_*.json` -> refuse (never start a new world under it).
+  4. neither -> `save.json` (+ `.bak`) is the source: migrate it now.
+  Interrupted before the journal commit -> case 4 again (source untouched, migrate
+  again); after it -> case 1. There is no state where both versions are partly active.
+- The G2 source is never written: X23 checks `save.json` and `save.json.bak` byte for
+  byte after a crash at each journal step and after the retry. No rollback is needed
+  because nothing is overwritten; "rolling back" = removing world.json/player files by
+  hand (documented, never automatic).
+- Owner data: the standalone build uses `user://saves/g3_dev`; the owner's real G2
+  save in `saves/slot_1` is not opened, migrated or changed by this build.
+- Evidence: in-process injected crashes (X04-X08, X13, X23), real process kills
+  (server_boundary SIGTERM/kill -9, lock_race writer killed mid-save), power loss NOT
+  covered (no fsync / directory sync).

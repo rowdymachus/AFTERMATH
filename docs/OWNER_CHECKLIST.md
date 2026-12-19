@@ -17,7 +17,7 @@ built and tested in the cloud. Do not try to run two game clients on this PC. Re
    (Optional: `certutil -hashfile <path to Godot_v4.8-stable_win64.exe.zip> SHA512`,
    compare with docs/WINDOWS_CHECK.md.)
 3. **Tests:** open `tests/TestRunner.tscn`, press **F6**. Expect
-   `AFTERMATH tests: 153 passed, 0 failed (11 files)` in the Output panel.
+   `AFTERMATH tests: 155 passed, 0 failed (11 files)` in the Output panel.
    Copy the last lines if anything fails.
 4. **Play once:** press **F5**. (Actions are refused for the first 1.5 s after start.)
    - Walk to the grey rack, look at it, **E** (axe).
@@ -35,7 +35,9 @@ built and tested in the cloud. Do not try to run two game clients on this PC. Re
    - Movement check: run around, jump a lot, jump off things, walk into walls for a
      minute. You should NEVER see "Moved back: impossible movement" or be snapped back.
      If you do, note where and what you were doing (that is a false positive to fix).
-   - Save files: in %APPDATA%\Godot\app_userdata\AFTERMATH\saves\slot_1 you should see
+   - This build plays in a NEW dev world (saves\g3_dev), so you start fresh: your old
+     G2 save in saves\slot_1 is not opened, converted or changed.
+   - Save files: in %APPDATA%\Godot\app_userdata\AFTERMATH\saves\g3_dev you should see
      world.json and player_local.json after the first save (and a world.lock folder
      while playing).
    - Start the game a second time while the first is still open: the second one must

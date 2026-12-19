@@ -369,7 +369,9 @@ func test_x16_force_unlock_needs_the_phrase_and_keeps_the_old_lock() -> bool:
 	var r := SplitSaveStore.force_unlock(d, "yes")
 	check(not r["ok"], "a casual confirmation is refused")
 	check(DirAccess.dir_exists_absolute(d.path_join("world.lock")), "lock untouched")
-	var f := SplitSaveStore.force_unlock(d, SplitSaveStore.FORCE_PHRASE)
+	var live := SplitSaveStore.force_unlock(d, SplitSaveStore.FORCE_PHRASE)
+	check(not live["ok"] and live["reason"] == "OwnerAlive", "a live holder is never forced out: %s" % str(live))
+	var f := SplitSaveStore.force_unlock(d, SplitSaveStore.FORCE_PHRASE, func(_pid: int) -> bool: return false)
 	check(f["ok"] and f["moved"].size() == 1, str(f))
 	check(DirAccess.dir_exists_absolute(d.path_join(f["moved"][0])), "old lock kept aside")
 	check(not a.holds_lock(), "the forced-out holder knows it lost the lock")
@@ -487,7 +489,7 @@ func test_x20_crashed_takeover_mutex_fails_closed_until_manual_recovery() -> boo
 	var r := b.acquire_lock("contender", NOW)
 	check(not r["ok"] and r.get("why") == "TakeoverInProgress", str(r))
 	check(_tree(d) == before, "nothing changed")
-	var f := SplitSaveStore.force_unlock(d, SplitSaveStore.FORCE_PHRASE)
+	var f := SplitSaveStore.force_unlock(d, SplitSaveStore.FORCE_PHRASE, func(_pid: int) -> bool: return false)
 	check(f["ok"] and f["moved"].size() == 2, "lock + takeover mutex moved aside: %s" % str(f))
 	check(b.acquire_lock("contender", NOW)["ok"], "opens after manual recovery")
 	b.release_lock()
@@ -505,8 +507,10 @@ func test_x21_force_unlock_moves_locks_and_touches_no_data() -> bool:
 	for f in DirAccess.get_files_at(d):
 		data_before[f] = FileAccess.get_file_as_string(d.path_join(f))
 	var lock_owner := FileAccess.get_file_as_string(d.path_join("world.lock").path_join("owner.json"))
-	var r := SplitSaveStore.force_unlock(d, SplitSaveStore.FORCE_PHRASE)
+	var r := SplitSaveStore.force_unlock(d, SplitSaveStore.FORCE_PHRASE, func(_pid: int) -> bool: return false)
 	check(r["ok"] and r["moved"].size() == 2, str(r))
+	check(DirAccess.dir_exists_absolute(r["copy"]), "a recovery copy was made first")
+	check(FileAccess.get_file_as_string(r["copy"].path_join("journal.json")) == data_before["journal.json"], "copy holds the journal")
 	var data_after := {}
 	for f in DirAccess.get_files_at(d):
 		data_after[f] = FileAccess.get_file_as_string(d.path_join(f))
@@ -573,4 +577,60 @@ func test_x23_migration_never_changes_the_g2_files_and_resumes_after_a_crash() -
 		check_eq(_bytes(d.path_join("save.json.bak")), bak, "%s: .bak unchanged after the retry:" % step)
 		fresh.release_lock()
 		_cleanup_all(d)
+	return true
+
+
+func test_x24_force_unlock_refuses_live_frozen_unknown_and_foreign_owners() -> bool:
+	var d := _world_with_data()
+	var rec := {"name": "other", "token": "t", "generation": 1, "host": SplitSaveStore.host_id(), "pid": 4242}
+	var cases := [
+		["live owner (this very process)", rec.merged({"pid": OS.get_process_id()}, true), Callable(), "OwnerAlive"],
+		["frozen owner (process exists)", rec, func(_pid: int) -> bool: return true, "OwnerAlive"],
+		["liveness unknown -> alive", rec, func(_pid: int) -> bool: return true, "OwnerAlive"],
+		["owner on another machine", rec.merged({"host": "some-other-pc"}, true), func(_pid: int) -> bool: return false, "OtherMachine"],
+		["record with text pid", rec.merged({"pid": "4242"}, true), func(_pid: int) -> bool: return false, "OwnerUnknown"],
+	]
+	for c in cases:
+		_owner(d, c[1])
+		var before := _tree(d)
+		var r := SplitSaveStore.force_unlock(d, SplitSaveStore.FORCE_PHRASE, c[2])
+		check(not r["ok"] and r["reason"] == c[3], "%s: %s" % [c[0], str(r)])
+		check(_tree(d) == before, "%s: nothing changed, no copy made" % c[0])
+	# empty lock folder (no owner record) and an unreadable record
+	DirAccess.remove_absolute(d.path_join("world.lock").path_join("owner.json"))
+	var e := SplitSaveStore.force_unlock(d, SplitSaveStore.FORCE_PHRASE, func(_pid: int) -> bool: return false)
+	check(not e["ok"] and e["reason"] == "OwnerUnknown", "empty lock folder: %s" % str(e))
+	var f := FileAccess.open(d.path_join("world.lock").path_join("owner.json"), FileAccess.WRITE)
+	f.store_string("{garbage")
+	f.close()
+	var g := SplitSaveStore.force_unlock(d, SplitSaveStore.FORCE_PHRASE, func(_pid: int) -> bool: return false)
+	check(not g["ok"] and g["reason"] == "OwnerUnknown", "unreadable record: %s" % str(g))
+	# a live writer recorded only in the commit mutex is refused too
+	_owner(d, rec)
+	DirAccess.make_dir_absolute(d.path_join("world.commit"))
+	var by := FileAccess.open(d.path_join("world.commit").path_join("by.json"), FileAccess.WRITE)
+	by.store_string(JSON.stringify(rec.merged({"pid": 5151}, true)))
+	by.close()
+	var m := SplitSaveStore.force_unlock(d, SplitSaveStore.FORCE_PHRASE, func(pid: int) -> bool: return pid == 5151)
+	check(not m["ok"] and m["reason"] == "OwnerAlive" and m["where"] == "world.commit", "live commit writer: %s" % str(m))
+	_cleanup_all(d)
+	return true
+
+
+func test_x25_release_that_cannot_remove_the_lock_folder_leaves_a_provable_record() -> bool:
+	# Simulates the read-only-world case from tests/nonroot_stop.sh in-process: the lock
+	# folder cannot be removed because something else is in it.
+	var d := _dir()
+	var a := _store(d, "server_a")
+	var blocker := FileAccess.open(d.path_join("world.lock").path_join("stray.txt"), FileAccess.WRITE)
+	blocker.close()
+	a.release_lock()
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(d.path_join("world.lock").path_join("owner.json")))
+	var rec: Dictionary = parsed if typeof(parsed) == TYPE_DICTIONARY else {}
+	check(int(rec.get("pid", -1)) == OS.get_process_id(), "owner record put back, not left empty: %s" % str(rec))
+	var b := SplitSaveStore.new(d)
+	b.is_alive = func(_pid: int) -> bool: return false   # the released process has exited
+	check(b.acquire_lock("server_b", NOW)["ok"], "the next server can prove the owner gone and open the world")
+	b.release_lock()
+	_cleanup_all(d)
 	return true

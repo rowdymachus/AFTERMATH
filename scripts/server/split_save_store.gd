@@ -252,28 +252,70 @@ func heartbeat(now: int) -> bool:
 
 func release_lock() -> void:
 	if holds_lock():
+		var record := FileAccess.get_file_as_string(_owner_path())
 		DirAccess.remove_absolute(_owner_path())
-		DirAccess.remove_absolute(_p(LOCK_DIR))
+		if DirAccess.remove_absolute(_p(LOCK_DIR)) != OK:
+			# The folder could not be removed (e.g. the world folder became read-only).
+			# Put the owner record back: an EMPTY lock folder would be "OwnerUnknown"
+			# forever, while this record lets the next server prove this process gone.
+			var f := FileAccess.open(_owner_path(), FileAccess.WRITE)
+			if f != null:
+				f.store_string(record)
+				f.close()
 	token = ""
 	holder = ""
 
 
-## Manual recovery only (never called by the game): a person who has closed every game
-## using this world breaks the lock. The old lock directory is kept aside.
-static func force_unlock(dir: String, confirm: String) -> Dictionary:
+## Manual recovery only (never called by the game). Moves lock directories aside (kept)
+## after preserving a copy of the world folder's files. It REFUSES, whatever phrase is
+## given, unless every recorded writer (world.lock/owner.json and world.commit/by.json)
+## is PROVEN gone on this same machine:
+##   owner alive (even frozen)            -> "OwnerAlive"
+##   owner on another machine             -> "OtherMachine"
+##   no/unreadable/odd owner record       -> "OwnerUnknown"
+## Those cases need a person to check and move the folders by hand (docs/SAVE_RECOVERY.md).
+## `alive` is injectable for tests; the default asks the OS (unknown -> alive).
+static func force_unlock(dir: String, confirm: String, alive: Callable = Callable()) -> Dictionary:
 	if not StoreAuthority.may_open_store():
 		return {"ok": false, "reason": "NotServer"}
 	if confirm != FORCE_PHRASE:
 		return {"ok": false, "reason": "confirmation phrase required: \"%s\"" % FORCE_PHRASE}
+	var probe := SplitSaveStore.new(dir)
+	if alive.is_valid():
+		probe.is_alive = alive
+	for rec in [[LOCK_DIR, LOCK_OWNER], [COMMIT_DIR, "by.json"]]:
+		var d: String = dir.path_join(rec[0])
+		if not DirAccess.dir_exists_absolute(d):
+			continue
+		var why := probe._still_a_writer(probe._read_json(d.path_join(rec[1])))
+		if why == "Alive":
+			return {"ok": false, "reason": "OwnerAlive", "where": rec[0]}
+		if why != "":
+			return {"ok": false, "reason": why, "where": rec[0]}
+	var now := int(Time.get_unix_time_from_system())
+	# preserved copy of every file of the world folder and of the lock records, first
+	var copy_dir := dir.path_join("recovery-%d-%s" % [now, _random_hex(3)])
+	if DirAccess.make_dir_absolute(copy_dir) != OK:
+		return {"ok": false, "reason": "could not create the recovery copy folder"}
+	var sources := []
+	for f in DirAccess.get_files_at(dir):
+		sources.append([dir.path_join(f), copy_dir.path_join(f)])
+	for d in [LOCK_DIR, COMMIT_DIR, TAKEOVER_DIR]:
+		if DirAccess.dir_exists_absolute(dir.path_join(d)):
+			for f in DirAccess.get_files_at(dir.path_join(d)):
+				sources.append([dir.path_join(d).path_join(f), copy_dir.path_join(d + "." + f)])
+	for pair in sources:
+		if DirAccess.copy_absolute(pair[0], pair[1]) != OK:
+			return {"ok": false, "reason": "could not copy %s; nothing was moved" % pair[0].get_file()}
 	var moved := []
 	for d in [LOCK_DIR, COMMIT_DIR, TAKEOVER_DIR]:
 		var path := dir.path_join(d)
 		if DirAccess.dir_exists_absolute(path):
-			var aside := "%s.forced-%d" % [d, int(Time.get_unix_time_from_system())]
+			var aside := "%s.forced-%d" % [d, now]
 			if DirAccess.rename_absolute(path, dir.path_join(aside)) != OK:
-				return {"ok": false, "reason": "could not move %s" % d}
+				return {"ok": false, "reason": "could not move %s" % d, "copy": copy_dir}
 			moved.append(aside)
-	return {"ok": true, "reason": "", "moved": moved}
+	return {"ok": true, "reason": "", "moved": moved, "copy": copy_dir}
 
 
 ## Short mutex around one commit. Returns "" or a refusal reason.
