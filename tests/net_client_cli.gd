@@ -13,6 +13,9 @@ extends SceneTree
 ##   silent      connect, say nothing -> refuse HelloTimeout + disconnect (~5 s)
 ##   intent      hello, intent seq 1 twice -> two results NotAvailable (no gameplay)
 ##   move        hello, then a valid move sample -> refuse NotAvailable (no gameplay)
+##   harvest / harvest_dup / harvest_spam / harvest_bad / harvest_deplete / watch
+##               approved harvest intent cases (tests/net_harvest.sh); "watch" only says
+##               hello and prints the welcome's "you" snapshot
 ##   reconnect   15 bad packets, leave; reconnect: 10 bad + hello -> welcomed (fresh guard)
 ##   hold        hello, then stay until the server disconnects (prints refusals)
 ## Prints one line: NETTEST <scenario> welcome=<n> refuse=<reasons> results=<reasons>
@@ -30,6 +33,9 @@ var results: Array[String] = []
 var disconnected := false
 var round := 1
 var limit := 4.0
+var you: Variant = {}
+var next_seq := 1
+var deplete_at := 0.0
 
 
 func _initialize() -> void:
@@ -39,7 +45,7 @@ func _initialize() -> void:
 	port = a[1].to_int()
 	if a.size() > 2:
 		player = a[2]
-	limit = {"silent": 8.0, "hold": 30.0, "reconnect": 6.0}.get(scenario, 4.0)
+	limit = {"silent": 8.0, "hold": 30.0, "reconnect": 6.0, "harvest_deplete": 7.5}.get(scenario, 4.0)
 	_connect()
 
 
@@ -56,14 +62,18 @@ func _hello(v: int = 1) -> void:
 		net.send_raw(JSON.stringify({"v": v, "type": "hello", "name": player, "key": key}).to_utf8_buffer())
 
 
+func _harvest(seq: int, node: Variant) -> void:
+	net.send({"type": "intent", "seq": seq, "intent": {"kind": "harvest", "node_id": node}})
+
+
 func _bad(n: int) -> void:
 	for i in n:
 		net.send_raw(("ATTACKER_TEXT_%d {{{ not json" % i).to_utf8_buffer())
 
 
 func _done() -> void:
-	print("NETTEST %s welcome=%d refuse=%s results=%s disconnected=%s" % [scenario, welcomes,
-		",".join(refusals), ",".join(results), disconnected])
+	print("NETTEST %s welcome=%d refuse=%s results=%s disconnected=%s you=%s" % [scenario, welcomes,
+		",".join(refusals), ",".join(results), disconnected, JSON.stringify(you)])
 	net.close()
 	quit(0)
 
@@ -77,9 +87,11 @@ func _process(delta: float) -> bool:
 			"message":
 				var m: Dictionary = ev["msg"]
 				match m["type"]:
-					"welcome": welcomes += 1
+					"welcome":
+						welcomes += 1
+						you = m.get("you", {})
 					"refuse": refusals.append(str(m.get("reason")))
-					"result": results.append(str(m.get("reason")))
+					"result": results.append(("ok%d" % int(m.get("remaining", -1))) if m.get("ok") else str(m.get("reason")))
 			"disconnected":
 				disconnected = true
 	if scenario == "reconnect" and round == 1 and step == 1 and t > 1.0:
@@ -87,6 +99,10 @@ func _process(delta: float) -> bool:
 		round = 2
 		step = 0
 		_connect()
+	if scenario == "harvest_deplete" and step == 1 and next_seq <= 5 and t >= deplete_at:
+		_harvest(next_seq, "oak_1")
+		next_seq += 1
+		deplete_at = t + 1.05     # just over the 0.9 s server cooldown
 	if disconnected and scenario != "reconnect":
 		_done()
 		return true
@@ -125,9 +141,32 @@ func _on_connected() -> void:
 			pass
 		"intent":
 			_hello()
-			var it := {"type": "intent", "seq": 1, "intent": {"kind": "harvest", "node_id": "oak_1"}}
+			# craft is NOT an approved network intent -> NotAvailable (harvest is tested in net_harvest.sh)
+			var it := {"type": "intent", "seq": 1, "intent": {"kind": "craft", "station_id": "saw_1", "recipe_id": "plank"}}
 			net.send(it)
 			net.send(it)
+		"harvest", "watch_then_harvest":
+			_hello()
+			_harvest(1, "oak_1")
+		"watch":
+			_hello()
+		"harvest_dup":
+			_hello()
+			_harvest(1, "oak_1")
+			_harvest(1, "oak_1")
+		"harvest_spam":
+			_hello()
+			for i in range(1, 31):
+				_harvest(i, "oak_1")
+		"harvest_bad":
+			_hello()
+			_harvest(1, "nope")
+			_harvest(2, 5)
+			net.send({"type": "intent", "seq": 3, "intent": {"kind": "craft", "station_id": "saw_1", "recipe_id": "plank"}})
+			net.send({"type": "intent", "seq": 4, "intent": {"kind": "harvest"}})
+			_harvest(5, "x".repeat(200))
+		"harvest_deplete":
+			_hello()
 		"move":
 			_hello()
 			net.send({"type": "move", "t": 0.1, "pos": [1.0, 0.0, -2.0], "on_floor": true})

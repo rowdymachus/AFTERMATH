@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# The one approved gameplay network intent: HARVEST over loopback ENet, separate
+# processes (owner approval 2026-12-20). The server decides everything; the harness reads
+# the saved files afterwards as the trusted observer (clients never touch them).
+# Usage: tests/net_harvest.sh <godot binary>       (Linux/macOS shell)
+# DEV/test fixtures used on the SERVER only: --test-give-tool axe_basic (taking a tool is
+# not a network action yet) and --test-player-pos (movement over the network is not
+# approved, so the server-held position is set by the test, never by a client).
+set -u
+GODOT="$1"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+DIR="$(mktemp -d)"
+P=$(( 26000 + RANDOM % 900 ))
+NEAR="5,0,0"                      # 1 m from oak_1 at (6,0,0); spawn (0,0,-2) is ~6.3 m away
+fail=0
+ok()  { echo "  PASS $1"; }
+bad() { echo "  FAIL $1"; fail=1; }
+waitfor() { for i in $(seq 1 150); do grep -q "$2" "$1" && return 0; sleep 0.1; done; return 1; }
+t() { "$GODOT" --headless --path "$ROOT" -s res://tests/net_client_cli.gd -- "$@" 2>&1 | grep "^NETTEST"; }
+expect() { echo "$2" | grep -qE "$3" && ok "$1" || bad "$1: $2"; }
+# wood / oak_1 remaining as saved on disk
+wood() { python3 -c "import json,sys; d=json.load(open('$1/player_local.json')); print(sum(s['quantity'] for s in d['inventory'] if s['item_id']=='wood'))"; }
+left() { python3 -c "import json; d=json.load(open('$1/world.json')); r=d['resources'].get('oak_1'); print(r['remaining'] if r else 4)"; }
+start() { # world, port, extra...
+  local w="$1" p="$2"; shift 2
+  "$GODOT" --headless --path "$ROOT" -- --server --world "$w" --port "$p" "$@" > "$w.log" 2>&1 &
+  echo $! > "$w.pid"; waitfor "$w.log" "\[server\] ready"
+}
+stop() { touch "$1.stop"; wait "$(cat "$1.pid")" 2>/dev/null; }
+
+# 1. success: one harvest, result from the server, saved immediately
+W="$DIR/w1"; start "$W" $P --test-give-tool axe_basic --test-player-pos $NEAR
+expect "harvest by the session owner: ok, 3 left" "$(t harvest $P rowdy)" "welcome=1 .*results=ok3 "
+[ "$(wood "$W")" = "2" ] && [ "$(left "$W")" = "3" ] && ok "saved at once: 2 wood in the player file, oak_1 has 3 left in the world file" || bad "files: wood=$(wood "$W") left=$(left "$W")"
+# 2. duplicate seq: replayed from the cache, executed once
+expect "the same seq twice: two identical results, executed once" "$(t harvest_dup $P rowdy)" "results=ok2,ok2 "
+[ "$(wood "$W")" = "4" ] && ok "exactly one more harvest on disk (4 wood)" || bad "dup: wood=$(wood "$W")"
+# 3. spam: 30 distinct seqs at once -> rate limit + cooldown, at most one success
+r=$(t harvest_spam $P rowdy); n=$(echo "$r" | grep -o "ok[0-9]" | wc -l)
+echo "$r" | grep -q "RateLimited" && echo "$r" | grep -q "Cooldown" && [ "$n" -le 1 ] \
+  && ok "30 intents at once: RateLimited + Cooldown, $n success" || bad "spam: $r"
+w_after_spam=$(wood "$W")
+# 4. invalid targets and other intents: refused, nothing changes
+sleep 1   # past the 0.9 s cooldown of the spam's one success (cooldown is checked first)
+# the 200-char node id breaks the protocol's 128-char string limit: dropped at the edge
+# (a strike, no result), so only 4 results come back
+expect "unknown node / bad id / craft / missing id: refused; over-long id dropped at the edge" "$(t harvest_bad $P rowdy)" "results=UnknownNode,BadIntent,NotAvailable,BadIntent "
+# 5. wrong session: a second peer may connect but cannot act for the session owner
+t hold $P rowdy > "$DIR/hold.txt" &
+H=$!
+waitfor "$W.log" "peer .* welcomed" ; sleep 0.5
+expect "another peer's harvest: WrongSession" "$(t harvest $P intruder)" "welcome=1 .*results=WrongSession "
+[ "$(wood "$W")" = "$w_after_spam" ] && ok "no change from refused requests" || bad "refused requests changed wood: $(wood "$W")"
+stop "$W"; wait $H
+grep -q "attacker\|ATTACKER" "$W.log" && bad "request text logged" || ok "no request text in the server log"
+
+# 6. out of range: the server-held position (spawn) is too far; no tool
+W="$DIR/w2"; start "$W" $((P+1)) --test-give-tool axe_basic
+expect "out of range (server-held spawn position): TooFar" "$(t harvest $((P+1)) rowdy)" "results=TooFar "
+stop "$W"
+W="$DIR/w3"; start "$W" $((P+2)) --test-player-pos $NEAR
+expect "no axe: NoTool" "$(t harvest $((P+2)) rowdy)" "results=NoTool "
+[ "$(wood "$W")" = "0" ] && ok "refusals changed nothing on disk" || bad "w3 wood=$(wood "$W")"
+stop "$W"
+
+# 7. depleted: 4 harvests, then Depleted; the server restart keeps the stump
+W="$DIR/w4"; start "$W" $((P+3)) --test-give-tool axe_basic --test-player-pos $NEAR
+expect "4 harvests 1 s apart, the 5th: Depleted" "$(t harvest_deplete $((P+3)) rowdy)" "results=ok3,ok2,ok1,ok0,Depleted "
+[ "$(wood "$W")" = "8" ] && [ "$(left "$W")" = "0" ] && ok "8 wood saved, oak_1 at 0" || bad "deplete files: wood=$(wood "$W") left=$(left "$W")"
+# 8. disconnect / reconnect: the welcome shows what really happened; a new request works
+expect "reconnect: the welcome reports the saved state (8 wood, oak_1 = 0)" "$(t watch $((P+3)) rowdy)" 'you=\{"nodes":\{"oak_1":0(\.0)?\},"wood":8(\.0)?\}'
+stop "$W"
+# 9. server restart: graceful stop -> restart -> same world, same state
+start "$W" $((P+3)) --test-player-pos $NEAR
+grep -q "source=files" "$W.log" && ok "restart reopened the same world (source=files)" || bad "restart: $(cat "$W.log")"
+expect "after restart: still 8 wood and a stump; harvest refused Depleted" "$(t watch_then_harvest $((P+3)) rowdy)" 'results=Depleted .*you=\{"nodes":\{"oak_1":0(\.0)?\},"wood":8(\.0)?\}'
+stop "$W"
+# 10. crash right after a harvest: the reply was only sent after the save
+W="$DIR/w5"; start "$W" $((P+4)) --test-give-tool axe_basic --test-player-pos $NEAR
+expect "harvest before the crash: ok" "$(t harvest $((P+4)) rowdy)" "results=ok3 "
+kill -9 "$(cat "$W.pid")"; wait "$(cat "$W.pid")" 2>/dev/null
+start "$W" $((P+4)) --test-player-pos $NEAR
+expect "after kill -9 and restart the harvest is still there (2 wood, 3 left)" "$(t watch $((P+4)) rowdy)" 'you=\{"nodes":\{"oak_1":3(\.0)?\},"wood":2(\.0)?\}'
+stop "$W"
+
+rm -rf "$DIR"
+if [ $fail -eq 0 ]; then echo "NET HARVEST: PASS"; else echo "NET HARVEST: FAIL"; fi
+exit $fail

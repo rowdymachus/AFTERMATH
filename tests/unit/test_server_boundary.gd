@@ -125,15 +125,18 @@ func test_b05_only_the_server_role_has_a_transport() -> bool:
 
 
 func test_b06_network_adapter_cannot_reach_gameplay() -> bool:
+	# (Since 2026-12-20 the adapter may hand intents to ServerMain.network_request() only.)
 	# Hello/welcome step: the server adapter answers intents and moves itself
 	# (NotAvailable). It must not hold or call the session, the store or request().
 	var code := ""
 	for line in FileAccess.get_file_as_string("res://scripts/net/server_net.gd").split("\n"):
 		if not line.strip_edges().begins_with("#"):
 			code += line + "\n"
+	check("server.greet(" in code, "hello goes through ServerMain.greet()")
+	check("server.network_request(" in code, "intents go through ServerMain.network_request()")
+	code = code.replace("server.network_request(", "")
 	for word in ["GameSession", "session", "request(", "SplitSaveStore", "store", "WorldAdapter", "handle_intent", "FileAccess", "DirAccess"]:
 		check(not word in code, "server_net.gd references %s" % word)
-	check("server.greet(" in code, "hello goes through ServerMain.greet()")
 	return true
 
 
@@ -178,4 +181,18 @@ func test_b07_client_stop_request_is_create_only() -> bool:
 		OS.execute("rm", ["-f", parent])
 		OS.execute("mv", [real_parent, parent])
 	StoreAuthority._set_role_for_tests("server")
+	return true
+
+
+func test_b08_network_gate_allows_only_harvest_from_the_session_owner() -> bool:
+	var h := {"kind": "harvest", "node_id": "oak_1"}
+	check_eq(ServerMain.network_gate(h, "rowdy", "rowdy", false), "", "owner harvest passes the gate")
+	check_eq(ServerMain.network_gate(h, "rowdy", "rowdy", true), "ShuttingDown")
+	check_eq(ServerMain.network_gate(h, "other", "rowdy", false), "WrongSession", "another peer:")
+	check_eq(ServerMain.network_gate(h, "rowdy", "", false), "WrongSession", "no session owner:")
+	for k in ["craft", "take_tool", "place", "dismantle", "move", "teleport"]:
+		check_eq(ServerMain.network_gate({"kind": k}, "rowdy", "rowdy", false), "NotAvailable", "%s:" % k)
+	for bad in [null, 5, "harvest", [], {"kind": 3}, {}]:
+		check_eq(ServerMain.network_gate(bad, "rowdy", "rowdy", false), "BadIntent", "%s:" % str(bad))
+	check_eq(ServerMain.NETWORK_INTENTS, ["harvest"], "exactly one approved network intent:")
 	return true

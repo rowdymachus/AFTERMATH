@@ -255,3 +255,27 @@ If the save cannot be loaded the game does not start and writes nothing.
   tests/lifecycle.sh: two simultaneous requests -> one created, one Exists, one stop.
 - Evidence: tests/lifecycle.sh (13 checks, separate processes, throwaway user folder).
   Not covered: Windows (create_process, exit codes, ENet timeouts), the editor.
+
+## G3.0 first gameplay network intent: HARVEST (owner approval 2026-12-20)
+
+- Only `harvest` crosses the socket. ServerNet hands every intent to
+  `ServerMain.network_request(peer, intent)`; `network_gate` (pure, B08) allows only kinds in
+  `NETWORK_INTENTS = ["harvest"]` from the session owner (first welcomed name, freed when
+  that peer leaves); anything else -> NotAvailable / WrongSession / BadIntent /
+  ShuttingDown. Then `request()` -> `GameSession.handle_intent()` validates: cooldown,
+  known node, depleted, range (server-held position), tool. A success is SAVED before the
+  reply is sent. Results are cached per connection by seq (PeerGuard): a resent seq is
+  replayed, never executed twice; over-rate intents get RateLimited.
+- The server builds its own world from the shared `HeartlandLayout` (same as the
+  standalone scene). The player position is SERVER-held (spawn): movement over the
+  network is not approved, so a real client is TooFar from the oak. Tests use server-side
+  DEV fixtures `--test-player-pos` and `--test-give-tool` (taking a tool is not a network
+  action yet). No client can set either.
+- Welcome carries `you = {wood, nodes}` for the session owner, so a client that lost a
+  reply (disconnect) can see what actually happened; a new connection is a new seq space,
+  so the client must check this instead of blindly resending.
+- Evidence: tests/net_harvest.sh (separate processes, loopback): success + immediate save,
+  duplicate seq executed once, spam (RateLimited + Cooldown, <=1 success), unknown/bad/
+  missing ids and other kinds refused, over-long id dropped at the edge, WrongSession,
+  TooFar, NoTool, depletion, reconnect snapshot, graceful restart, kill -9 after a
+  harvest keeps it. Unit B08 (gate). Not covered: Windows, packet loss, LAN.

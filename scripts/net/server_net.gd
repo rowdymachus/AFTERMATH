@@ -1,8 +1,9 @@
 class_name ServerNet
 extends Node
-## G3.0 ENet adapter, server side: HELLO / WELCOME ONLY. No gameplay travels over it yet:
-## an intent or move from a welcomed peer is answered {"type":"refuse","reason":"NotAvailable"}
-## and nothing reaches GameSession. Created only by ServerMain (role "server"); the
+## G3.0 ENet adapter, server side: hello/welcome, plus the approved network intents
+## (harvest only, owner approval 2026-12-20) handed to ServerMain.network_request().
+## Any other intent kind is answered NotAvailable by ServerMain's gate; a move is
+## answered NotAvailable here. The adapter never touches the session or files itself. Created only by ServerMain (role "server"); the
 ## standalone game never creates one.
 ##
 ## Transport contract (protocol.gd): ENetConnection, channel 0 = reliable + ordered for
@@ -98,20 +99,28 @@ func _receive(peer: ENetPacketPeer, bytes: PackedByteArray, now: float) -> void:
 						_drop(peer, g["reason"])
 						return
 					p["name"] = msg["name"]
-					_send(peer, {"type": "welcome", "name": msg["name"], "peer": p["id"], "server_pid": OS.get_process_id()})
+					_send(peer, {"type": "welcome", "name": msg["name"], "peer": p["id"], "server_pid": OS.get_process_id(),
+						"you": server.snapshot_for(msg["name"])})
 					print("[net] peer %d welcomed" % p["id"])
 				"bye":
 					_drop(peer, "Bye")
+				"intent":
+					# Only the approved network intents reach the server (harvest, owner
+					# approval 2026-12-20); ServerMain.network_gate decides, the session
+					# validates. The result is cached by seq, so a resent seq is replayed
+					# from the cache and never executed twice.
+					var res: Dictionary = server.network_request(p["name"], msg["intent"])
+					var out := {"seq": msg["seq"], "ok": res["ok"], "reason": res["reason"]}
+					for k in ["item_id", "quantity", "remaining"]:
+						if res.has(k):
+							out[k] = res[k]
+					guard.remember(msg["seq"], out, now)
+					var r := out.duplicate()
+					r["type"] = "result"
+					_send(peer, r)
 				_:
-					# intent / move: not part of this step. Nothing reaches the session.
-					if msg["type"] == "intent":
-						var res := {"seq": msg["seq"], "ok": false, "reason": "NotAvailable"}
-						guard.remember(msg["seq"], res, now)
-						var r := res.duplicate()
-						r["type"] = "result"
-						_send(peer, r)
-					else:
-						_send(peer, {"type": "refuse", "reason": "NotAvailable"})
+					# move: movement over the network is not approved; nothing changes.
+					_send(peer, {"type": "refuse", "reason": "NotAvailable"})
 
 
 func _names_in_use() -> Array:
@@ -151,6 +160,7 @@ func _closed(peer: ENetPacketPeer, why: String) -> void:
 		summary = " refused: " + ", ".join(parts)
 	print("[net] peer %d closed (%s)%s" % [p["id"], why, summary])
 	_peers.erase(peer)
+	server.peer_left(p["name"])
 
 
 func peer_count() -> int:

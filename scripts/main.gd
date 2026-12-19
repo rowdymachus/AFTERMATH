@@ -11,10 +11,10 @@ var player: PlayerController
 var hud: Hud
 var started := false
 
-const TREE_POS := Vector3(6, 0, 0)
-const SAW_POS := Vector3(0, 0, 6)
-const RACK_POS := Vector3(-6, 0, 0)
-const SPAWN := Vector3(0, 0, -2)
+const TREE_POS := HeartlandLayout.TREE_POS
+const SAW_POS := HeartlandLayout.SAW_POS
+const RACK_POS := HeartlandLayout.RACK_POS
+const SPAWN := HeartlandLayout.SPAWN
 
 
 func _ready() -> void:

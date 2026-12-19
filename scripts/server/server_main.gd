@@ -35,6 +35,12 @@ extends Node
 var world_dir := ""
 var store: SplitSaveStore
 var session: GameSession
+var _player_pos := Vector3.ZERO
+## The one player session this world has; bound to the first welcomed name, freed when
+## that peer leaves. Other welcomed peers may connect but their intents are refused.
+var _session_owner := ""
+## Network intents allowed so far (owner approval 2026-12-20: harvest only).
+const NETWORK_INTENTS := ["harvest"]
 var _deadline := -1.0
 var _stop_file := ""
 var _heartbeat_left := SplitSaveStore.LOCK_HEARTBEAT_SECONDS
@@ -55,7 +61,7 @@ const STOP_POLL_SECONDS := 0.2
 static func parse_args(args: PackedStringArray) -> Dictionary:
 	var out := {"world": "", "run_seconds": -1.0, "stop_file": "", "seed_planks": 0, "test_add_planks": 0,
 		"test_startup_delay": 0.0, "port": 0, "test_drain_seconds": -1.0,
-		"idle_stop_seconds": 0.0}
+		"idle_stop_seconds": 0.0, "test_player_pos": "", "test_give_tool": ""}
 	var i := 0
 	while i < args.size():
 		var a := args[i]
@@ -70,6 +76,8 @@ static func parse_args(args: PackedStringArray) -> Dictionary:
 			"--port": out["port"] = v.to_int(); i += 1
 			"--test-drain-seconds": out["test_drain_seconds"] = v.to_float(); i += 1
 			"--idle-stop-seconds": out["idle_stop_seconds"] = v.to_float(); i += 1
+			"--test-player-pos": out["test_player_pos"] = v; i += 1
+			"--test-give-tool": out["test_give_tool"] = v; i += 1
 		i += 1
 	return out
 
@@ -158,6 +166,29 @@ func _ready() -> void:
 			store.release_lock()
 			_exit(3, "first save failed: %s" % first["reason"])
 			return
+	# The server's own world: the shared slice layout (never taken from a client).
+	for id in HeartlandLayout.NODES:
+		session.register_node(id, HeartlandLayout.NODES[id]["type"], HeartlandLayout.NODES[id]["position"])
+	session.register_spawn(HeartlandLayout.SPAWN)
+	# Server-held player position. Movement over the network is NOT approved, so the
+	# player stays where the server put them (spawn). Clients cannot change it.
+	_player_pos = HeartlandLayout.SPAWN
+	if a["test_player_pos"] != "": # DEV/test fixture only: a server-side position
+		var parts: PackedStringArray = a["test_player_pos"].split(",")
+		if parts.size() != 3:
+			store.release_lock()
+			_exit(4, "--test-player-pos must be x,y,z")
+			return
+		_player_pos = Vector3(parts[0].to_float(), parts[1].to_float(), parts[2].to_float())
+	session.player_position_provider = func() -> Vector3: return _player_pos
+	if a["test_give_tool"] != "": # DEV/test fixture only (taking a tool is not a network action yet)
+		if not ItemConfig.ITEMS.has(a["test_give_tool"]):
+			store.release_lock()
+			_exit(4, "--test-give-tool: unknown item")
+			return
+		if InventoryRules.count(session.save["inventory"], a["test_give_tool"]) == 0:
+			InventoryRules.add(session.save["inventory"], a["test_give_tool"], 1)
+			session.dirty = true
 	if a["test_add_planks"] > 0: # test-only: a change that only the final save can persist
 		InventoryRules.add(session.save["inventory"], "plank", a["test_add_planks"])
 		session.dirty = true
@@ -223,13 +254,61 @@ func request(intent: Variant) -> Dictionary:
 	return session.handle_intent(intent)
 
 
+## Pure gate for a network intent: "" when it may go to the session, else the reason.
+static func network_gate(intent: Variant, peer_name: String, owner: String, stopping: bool) -> String:
+	if stopping:
+		return "ShuttingDown"
+	if typeof(intent) != TYPE_DICTIONARY or typeof(intent.get("kind")) != TYPE_STRING:
+		return "BadIntent"
+	if not intent["kind"] in NETWORK_INTENTS:
+		return "NotAvailable"
+	if owner == "" or peer_name != owner:
+		return "WrongSession"
+	return ""
+
+
+## A network intent from a welcomed peer (ServerNet). The server decides everything;
+## a successful change is saved before the reply goes out.
+func network_request(peer_name: String, intent: Variant) -> Dictionary:
+	var why := network_gate(intent, peer_name, _session_owner, _stopping or session == null)
+	if why != "":
+		return {"ok": false, "reason": why}
+	var r := request(intent)   # the single trusted entry (refuses ShuttingDown itself too)
+	if r["ok"] and session.dirty:
+		var saved := store.save(session.save)
+		r["saved"] = saved["ok"]
+		if not saved["ok"]:
+			print("[server] save after %s failed: %s (kept in memory, final save retries)" % [intent["kind"], saved["reason"]])
+	print("[server] %s by %s: ok=%s %s remaining=%s wood=%d" % [intent["kind"], peer_name, r["ok"], r["reason"],
+		str(r.get("remaining", "-")), InventoryRules.count(session.save["inventory"], "wood")])
+	return r
+
+
+## What a (re)connecting player is told about their own state, so a client that lost a
+## reply can see what actually happened.
+func snapshot_for(peer_name: String) -> Dictionary:
+	if session == null or peer_name != _session_owner:
+		return {}
+	var nodes := {}
+	for id in HeartlandLayout.NODES:
+		nodes[id] = session.node_remaining(id)
+	return {"wood": InventoryRules.count(session.save["inventory"], "wood"), "nodes": nodes}
+
+
+func peer_left(peer_name: String) -> void:
+	if peer_name != "" and peer_name == _session_owner:
+		_session_owner = ""
+
+
 ## A network hello asks to join. Refused once shutdown has begun (same gate as request()).
 func greet(player_name: String, in_use: Array) -> Dictionary:
 	if _stopping or session == null:
 		return {"ok": false, "reason": "ShuttingDown"}
 	if player_name in in_use:
 		return {"ok": false, "reason": "NameInUse"}
-	return {"ok": true, "reason": ""}
+	if _session_owner == "":
+		_session_owner = player_name
+	return {"ok": true, "reason": "", "owner": player_name == _session_owner}
 
 
 ## Orderly stop: refuse new work, tell connected peers (drain), then save if anything
