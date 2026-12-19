@@ -634,3 +634,63 @@ func test_x25_release_that_cannot_remove_the_lock_folder_leaves_a_provable_recor
 	b.release_lock()
 	_cleanup_all(d)
 	return true
+
+
+func _write(path: String, text: String) -> void:
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	f.store_string(text)
+	f.close()
+
+
+func _g2_world() -> String:
+	var d := _dir()
+	var b := LocalSaveBackend.new(d)
+	check(b.save(_state(8, 0))["ok"] and b.save(_state(4, 1))["ok"], "G2 save + .bak")
+	return d
+
+
+func test_x26_migration_state_selection_with_the_g2_source_present() -> bool:
+	# Which data is active, for every odd on-disk state, while save.json is still there.
+	# The G2 source must stay byte-identical in every row.
+	var rows := [
+		["partial world.json, no journal", func(d: String) -> void: _write(d.path_join("world.json"), "{\"schema_ver"), "refused"],
+		["player file without world file", func(d: String) -> void: _write(d.path_join("player_local.json"), JSON.stringify(_state(4, 0))), "refused"],
+		["damaged journal", func(d: String) -> void: _write(d.path_join("journal.json"), "{\"v\": 2, \"files_json\": \"{}\", \"sha256\": \"00\"}"), "refused"],
+		["half-written journal.json.tmp only", func(d: String) -> void: _write(d.path_join("journal.json.tmp"), "{\"v\": 2, \"fil"), "migrated"],
+		["half-written world.json.tmp only", func(d: String) -> void: _write(d.path_join("world.json.tmp"), "{\"sch"), "migrated"],
+	]
+	for row in rows:
+		var d := _g2_world()
+		var src := _bytes(d.path_join("save.json"))
+		var bak := _bytes(d.path_join("save.json.bak"))
+		row[1].call(d)
+		var world_before := _bytes(d.path_join("world.json"))
+		var st := _store(d)
+		var r := st.load_save(NOW)
+		var got: String = r["source"] if r["ok"] else "refused"
+		check_eq(got, row[2], "%s:" % row[0])
+		if row[2] == "refused":
+			check_eq(_bytes(d.path_join("world.json")), world_before, "%s: world.json not written" % row[0])
+		else:
+			check_eq(_summary(r), "4 planks, 1 walls", "%s: migrated content:" % row[0])
+		check_eq(_bytes(d.path_join("save.json")), src, "%s: save.json unchanged" % row[0])
+		check_eq(_bytes(d.path_join("save.json.bak")), bak, "%s: save.json.bak unchanged" % row[0])
+		st.release_lock()
+		_cleanup_all(d)
+	# a committed (intact) journal wins over migration, even with save.json present
+	var j := _g2_world()
+	var src2 := _bytes(j.path_join("save.json"))
+	var w := _store(j)
+	w.crash_after = "journal"            # migration commits its journal, then "dies"
+	w.load_save(NOW)
+	check(not FileAccess.file_exists(j.path_join("world.json")), "after a crash right at the commit point no world.json exists yet")
+	var fresh := SplitSaveStore.new(j)
+	fresh.is_alive = func(_pid: int) -> bool: return false
+	check(fresh.acquire_lock("b", NOW + 1)["ok"])
+	var r2 := fresh.load_save(NOW + 1)
+	check_eq(r2["source"], "journal", "the committed journal is replayed, not a second migration:")
+	check_eq(_summary(r2), "4 planks, 1 walls")
+	check_eq(_bytes(j.path_join("save.json")), src2, "save.json unchanged")
+	fresh.release_lock()
+	_cleanup_all(j)
+	return true
