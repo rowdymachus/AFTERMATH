@@ -1,0 +1,20 @@
+  PASS harvest by the session owner: ok, 3 left
+  PASS saved at once: 2 wood in the player file, oak_1 has 3 left in the world file
+  PASS the same seq twice: two identical results, executed once
+  PASS exactly one more harvest on disk (4 wood)
+  PASS 30 intents at once: RateLimited + Cooldown, 1 success
+  PASS unknown node / bad id / craft / missing id: refused; over-long id dropped at the edge
+  PASS another peer's harvest: WrongSession
+  PASS no change from refused requests
+  PASS no request text in the server log
+  PASS out of range (server-held spawn position): TooFar
+  PASS no axe: NoTool
+  PASS refusals changed nothing on disk
+  PASS 4 harvests 1 s apart, the 5th: Depleted
+  PASS 8 wood saved, oak_1 at 0
+  PASS reconnect: the welcome reports the saved state (8 wood, oak_1 = 0)
+  PASS restart reopened the same world (source=files)
+  PASS after restart: still 8 wood and a stump; harvest refused Depleted
+  PASS harvest before the crash: ok
+  PASS after kill -9 and restart the harvest is still there (2 wood, 3 left)
+NET HARVEST: PASS

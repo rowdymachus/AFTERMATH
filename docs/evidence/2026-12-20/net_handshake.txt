@@ -1,0 +1,28 @@
+  PASS server listening on 127.0.0.1:24028
+  PASS client process: handshake welcomed, exit 0
+  PASS bad protocol version: refused Version, disconnected
+  PASS malformed packets (not JSON, invalid UTF-8, no type, wrong shape) dropped; hello still welcomed
+  PASS oversized packet dropped unread; hello still welcomed
+  PASS flood of bad packets: disconnected (TooManyBadMessages)
+  PASS duplicate hello: exactly one welcome, connection kept
+  PASS message before hello: refused NoHello, disconnected
+  PASS silent peer: refused HelloTimeout, disconnected
+  PASS intent after welcome: NotAvailable (twice, 2nd replayed), no gameplay
+  PASS move after welcome: refused NotAvailable, connection kept, no gameplay
+  PASS reconnect isolation: 15 bad, leave, 10 bad + hello -> welcomed (fresh guard)
+  PASS second peer with a name in use: refused NameInUse
+  PASS another name connects alongside
+  PASS attacker text never logged
+  PASS invalid UTF-8 rejected before the engine could log it
+  PASS at most 4 log lines for any one peer (connected/welcomed/refused/closed)
+  PASS world tree byte-identical after all client activity
+  PASS world.lock still names the server process
+  PASS no world files created in the project
+  PASS live peer told ShuttingDown and disconnected
+  PASS server exit 0, port closed, lock released
+  PASS hello during the drain: refused ShuttingDown (ServerMain.greet gate)
+  PASS the welcomed peer was told before the save
+  PASS final save after the drain, exit 0
+  PASS restart shows the change (4 + 2 planks)
+  PASS port in use: exit 8, its world lock released
+NET HANDSHAKE: PASS

@@ -279,3 +279,18 @@ If the save cannot be loaded the game does not start and writes nothing.
   missing ids and other kinds refused, over-long id dropped at the edge, WrongSession,
   TooFar, NoTool, depletion, reconnect snapshot, graceful restart, kill -9 after a
   harvest keeps it. Unit B08 (gate). Not covered: Windows, packet loss, LAN.
+
+## Stop-request replacement races (closed 2026-12-20)
+
+- Server: `ServerMain.consume_stop_request` checks the entry AND that its folder is not a
+  symlink, then RE-CHECKS both immediately before the removal; any change (kind, content,
+  folder) -> nothing removed, exit 7. Without the re-check, tests/stop_race.sh shows the
+  real damage: a symlink request is unlinked and, worse, an identically named empty
+  directory in ANOTHER folder is removed through a swapped parent.
+- Client: re-checks its parent after the mkdir and reports ParentChanged; it has no
+  delete capability, so at most one empty directory may exist at a swapped target.
+- Residual (documented, not closable in GDScript without fd-relative calls): the few
+  microseconds between the final re-check and the rmdir/unlink syscall. An attacker
+  needs write access to the user's own saves folder (same user) to use it.
+- Evidence: tests/stop_race.sh, 7 checks with test-only windows
+  (`--test-stop-consume-delay`, `--test-request-window`).

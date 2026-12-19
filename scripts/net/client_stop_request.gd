@@ -22,20 +22,41 @@ static func stop_path() -> String:
 	return world_dir() + ".stop"
 
 
-## -> {"created": bool, "reason": ""|"Exists"|"NotCanonical"|"ParentIsLink"|"ParentMissing"|"CannotCreate"}
+## -> {"created": bool, "reason": ""|"Exists"|"NotCanonical"|"ParentIsLink"|"ParentMissing"
+##     |"CannotCreate"|"ParentChanged"}
 static func request_stop() -> Dictionary:
+	return _request(0.0)
+
+
+## `window` (tests only, via --request-stop-only --test-request-window S) widens the gap
+## between the checks and the mkdir. After the mkdir the parent is checked again: if it
+## was swapped for a symlink in that gap, the result says so (ParentChanged). The client
+## has no delete capability, so an empty directory may then exist at the link's target;
+## nothing else is ever written.
+static func _request(window: float) -> Dictionary:
 	var path := stop_path()
 	if not path.is_absolute_path() or path.simplify_path() != path or path.get_file() != world_dir().get_file() + ".stop":
 		return {"created": false, "reason": "NotCanonical"}
-	var parent := path.get_base_dir()
-	var up := DirAccess.open(parent.get_base_dir())
-	if up == null or not DirAccess.dir_exists_absolute(parent):
-		return {"created": false, "reason": "ParentMissing"}
-	if up.is_link(parent.get_file()):
-		return {"created": false, "reason": "ParentIsLink"}
+	var before := _parent_state(path)
+	if before != "":
+		return {"created": false, "reason": before}
+	if window > 0.0:
+		print("[client] stop request checked; creating in %.1f s (test window)" % window)
+		OS.delay_msec(int(window * 1000.0))
 	var err := DirAccess.make_dir_absolute(path)
+	var after := _parent_state(path)
 	if err == OK:
-		return {"created": true, "reason": ""}
+		return {"created": true, "reason": "" if after == "" else "ParentChanged"}
 	if err == ERR_ALREADY_EXISTS:
 		return {"created": false, "reason": "Exists"}
 	return {"created": false, "reason": "CannotCreate"}
+
+
+static func _parent_state(path: String) -> String:
+	var parent := path.get_base_dir()
+	var up := DirAccess.open(parent.get_base_dir())
+	if up == null or not DirAccess.dir_exists_absolute(parent):
+		return "ParentMissing"
+	if up.is_link(parent.get_file()):
+		return "ParentIsLink"
+	return ""

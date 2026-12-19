@@ -36,7 +36,11 @@ func _ready() -> void:
 		add_child(lp)
 		return
 	if "--request-stop-only" in args:   # test/tool helper: the capability alone
-		var r := ClientStopRequest.request_stop()
+		var w := 0.0
+		var wi := args.find("--test-request-window")
+		if wi >= 0 and wi + 1 < args.size():
+			w = args[wi + 1].to_float()
+		var r := ClientStopRequest._request(w) if w > 0.0 else ClientStopRequest.request_stop()
 		print("[client] stop request created=%s reason=%s path=%s" % [r["created"], r["reason"], ClientStopRequest.stop_path()])
 		get_tree().quit(0)
 		return

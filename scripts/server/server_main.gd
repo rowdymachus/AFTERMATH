@@ -54,6 +54,7 @@ var _drain_seconds := DRAIN_SECONDS
 ## stop (save + release). The world itself persists; it is reopened on the next start.
 var _idle_stop := 0.0
 var _idle_for := 0.0
+var _consume_delay := 0.0     ## test-only window between checking and removing the stop request
 var _stop_poll_left := 0.0
 const STOP_POLL_SECONDS := 0.2
 
@@ -61,7 +62,7 @@ const STOP_POLL_SECONDS := 0.2
 static func parse_args(args: PackedStringArray) -> Dictionary:
 	var out := {"world": "", "run_seconds": -1.0, "stop_file": "", "seed_planks": 0, "test_add_planks": 0,
 		"test_startup_delay": 0.0, "port": 0, "test_drain_seconds": -1.0,
-		"idle_stop_seconds": 0.0, "test_player_pos": "", "test_give_tool": ""}
+		"idle_stop_seconds": 0.0, "test_player_pos": "", "test_give_tool": "", "test_stop_consume_delay": 0.0}
 	var i := 0
 	while i < args.size():
 		var a := args[i]
@@ -78,6 +79,7 @@ static func parse_args(args: PackedStringArray) -> Dictionary:
 			"--idle-stop-seconds": out["idle_stop_seconds"] = v.to_float(); i += 1
 			"--test-player-pos": out["test_player_pos"] = v; i += 1
 			"--test-give-tool": out["test_give_tool"] = v; i += 1
+			"--test-stop-consume-delay": out["test_stop_consume_delay"] = v.to_float(); i += 1
 		i += 1
 	return out
 
@@ -210,6 +212,7 @@ func _ready() -> void:
 			return
 		add_child(net)
 	_idle_stop = a["idle_stop_seconds"]
+	_consume_delay = a["test_stop_consume_delay"]
 	if a["run_seconds"] > 0.0:
 		_deadline = Time.get_ticks_msec() / 1000.0 + a["run_seconds"]
 	print("[server] ready world=%s source=%s generation=%d planks=%d walls=%d" % [world_dir, loaded["source"],
@@ -300,6 +303,40 @@ func peer_left(peer_name: String) -> void:
 		_session_owner = ""
 
 
+## Removes the stop request at `path` after the stop, or returns why it was kept.
+## Fail closed: nothing is removed when the parent folder is (or became) a symlink, or
+## when the entry changed between the check and the removal. A file or symlink is
+## unlinked (never its target); an EMPTY directory is rmdir'ed (never follows a link,
+## never removes content). `delay` widens the check-to-use window for tests only.
+static func consume_stop_request(path: String, delay: float = 0.0) -> String:
+	var first := _stop_request_state(path)
+	if first["kind"] == "none":
+		return ""
+	if first["problem"] != "":
+		return first["problem"]
+	if delay > 0.0:
+		print("[server] stop request checked; consuming in %.1f s (test window)" % delay)
+		OS.delay_msec(int(delay * 1000.0))
+	var again := _stop_request_state(path)   # re-check right before the removal
+	if again["kind"] != first["kind"] or again["problem"] != "":
+		return "stop request changed between check and removal (%s -> %s %s); left in place: %s" % [
+			first["kind"], again["kind"], again["problem"], path]
+	if DirAccess.remove_absolute(path) != OK or stop_entry(path) != "none":
+		return "stop request could not be removed (%s); left in place: %s" % [first["kind"], path]
+	return ""
+
+
+static func _stop_request_state(path: String) -> Dictionary:
+	var parent := path.get_base_dir()
+	var up := DirAccess.open(parent.get_base_dir())
+	if up == null or up.is_link(parent.get_file()):
+		return {"kind": stop_entry(path), "problem": "the stop path's folder is a symlink (or unreadable); nothing removed: " + path}
+	var kind := stop_entry(path)
+	if kind == "dir" and (not DirAccess.get_files_at(path).is_empty() or not DirAccess.get_directories_at(path).is_empty()):
+		return {"kind": kind, "problem": "stop request is a non-empty directory and was left in place: " + path}
+	return {"kind": kind, "problem": ""}
+
+
 ## A network hello asks to join. Refused once shutdown has begun (same gate as request()).
 func greet(player_name: String, in_use: Array) -> Dictionary:
 	if _stopping or session == null:
@@ -336,17 +373,9 @@ func _finish_shutdown() -> void:
 		if not r["ok"]:
 			problems.append("final save failed: %s" % r.get("reason", ""))
 	store.release_lock()
-	var kind := stop_entry(_stop_file)
-	if kind == "file" or kind == "link":
-		if DirAccess.remove_absolute(_stop_file) != OK or stop_entry(_stop_file) != "none":
-			problems.append("stop request could not be removed: " + _stop_file)
-	elif kind == "dir":
-		# An EMPTY directory is the client's create-only stop request (ClientStopRequest,
-		# mkdir). rmdir removes only an empty directory and never follows a link. A
-		# directory with anything in it was not made by the client: kept, exit 7.
-		if not DirAccess.get_files_at(_stop_file).is_empty() or not DirAccess.get_directories_at(_stop_file).is_empty() \
-				or DirAccess.remove_absolute(_stop_file) != OK or stop_entry(_stop_file) != "none":
-			problems.append("stop request is a non-empty directory (or could not be removed) and was left in place: " + _stop_file)
+	var why_kept := consume_stop_request(_stop_file, _consume_delay)
+	if why_kept != "":
+		problems.append(why_kept)
 	if problems.is_empty():
 		print("[server] stopped, lock released")
 		get_tree().quit(0)
