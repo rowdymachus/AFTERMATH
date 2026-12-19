@@ -44,10 +44,13 @@ func test_b03_client_code_has_no_path_to_the_store() -> bool:
 	# The networked client (ClientMain and anything under scripts/net/client*) must not
 	# mention the store, the backend, the session, the world adapter, or file access.
 	var forbidden := ["SplitSaveStore", "LocalSaveBackend", "GameSession", "WorldAdapter", "FileAccess", "DirAccess", "_set_role_for_tests"]
-	var files: Array = ["res://scripts/client/client_main.gd"]
+	var files: Array = ["res://scripts/client/client_main.gd", "res://scripts/client/local_play.gd"]
 	for f in DirAccess.get_files_at("res://scripts/net"):
 		if f.begins_with("client") and f.ends_with(".gd"):
 			files.append("res://scripts/net/" + f)
+	# The one approved exception (owner, 2026-12-19): client_stop_request.gd may use
+	# exactly these read-only checks and ONE create-only mkdir. Nothing else.
+	var allowed_dir_calls := ["DirAccess.open(", "DirAccess.dir_exists_absolute(", "DirAccess.make_dir_absolute("]
 	for path in files:
 		var text := FileAccess.get_file_as_string(path)
 		check(text.length() > 0, "%s readable" % path)
@@ -56,6 +59,12 @@ func test_b03_client_code_has_no_path_to_the_store() -> bool:
 		for line in text.split("\n"):
 			if not line.strip_edges().begins_with("#"):
 				code += line + "\n"
+		if path.ends_with("client_stop_request.gd"):
+			for call in allowed_dir_calls:
+				code = code.replace(call, "")
+			for word in ["remove", "rename", "copy", "make_dir_recursive", "WRITE", "store_", "FileAccess"]:
+				check(not word in code, "%s: the stop capability must not use %s" % [path, word])
+			check("static func request_stop() ->" in code, "request_stop() takes no path argument")
 		for word in forbidden:
 			check(not word in code, "%s references %s" % [path, word])
 	# and no game code (outside tests) calls the test-only role setter
@@ -125,4 +134,48 @@ func test_b06_network_adapter_cannot_reach_gameplay() -> bool:
 	for word in ["GameSession", "session", "request(", "SplitSaveStore", "store", "WorldAdapter", "handle_intent", "FileAccess", "DirAccess"]:
 		check(not word in code, "server_net.gd references %s" % word)
 	check("server.greet(" in code, "hello goes through ServerMain.greet()")
+	return true
+
+
+func test_b07_client_stop_request_is_create_only() -> bool:
+	# Runs in this test process (role switched to client and restored); the DEV paths
+	# live in the test run's own user folder, never the owner's.
+	StoreAuthority._set_role_for_tests("client")
+	var path := ClientStopRequest.stop_path()
+	var parent := path.get_base_dir()
+	DirAccess.make_dir_recursive_absolute(parent)
+	OS.execute("rm", ["-rf", path])
+	check_eq(path, ClientStopRequest.world_dir() + ".stop", "path is the world folder + .stop")
+	check(not "user://saves/slot_1".trim_prefix("user://") in path, "never the owner's G2 slot")
+	var a := ClientStopRequest.request_stop()
+	check(a["created"] and DirAccess.dir_exists_absolute(path), "created an empty directory: %s" % str(a))
+	var b := ClientStopRequest.request_stop()
+	check(not b["created"] and b["reason"] == "Exists", "repeated request: no write, Exists")
+	DirAccess.remove_absolute(path)
+	# a pre-existing FILE is never overwritten or truncated
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	f.store_string("someone else's bytes")
+	f.close()
+	var c := ClientStopRequest.request_stop()
+	check(not c["created"] and c["reason"] == "Exists", str(c))
+	check_eq(FileAccess.get_file_as_string(path), "someone else's bytes", "file untouched:")
+	DirAccess.remove_absolute(path)
+	if OS.get_name() == "Linux":
+		# a symlink at the stop path is never followed (target is not created/changed)
+		var target := parent.path_join("b07_target_%d" % randi())
+		OS.execute("ln", ["-s", target, path])
+		var d := ClientStopRequest.request_stop()
+		check(not d["created"] and d["reason"] == "Exists", "symlink: %s" % str(d))
+		check(not DirAccess.dir_exists_absolute(target) and not FileAccess.file_exists(target), "link target not created")
+		OS.execute("rm", ["-f", path])
+		# a parent folder replaced by a symlink is refused
+		var real_parent := parent + "_real_%d" % randi()
+		OS.execute("mv", [parent, real_parent])
+		OS.execute("ln", ["-s", real_parent, parent])
+		var e := ClientStopRequest.request_stop()
+		check(not e["created"] and e["reason"] == "ParentIsLink", "symlinked parent: %s" % str(e))
+		check(not DirAccess.dir_exists_absolute(real_parent.path_join(path.get_file())), "nothing created through the link")
+		OS.execute("rm", ["-f", parent])
+		OS.execute("mv", [real_parent, parent])
+	StoreAuthority._set_role_for_tests("server")
 	return true

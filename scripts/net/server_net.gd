@@ -15,7 +15,8 @@ extends Node
 const CHANNEL := 0
 const CHANNELS := 2                  ## 0 reliable ordered (contract), 1 reserved for moves
 const MAX_PEERS := 8
-const HELLO_TIMEOUT := 5.0           ## a peer that has not said hello by then is dropped
+const HELLO_TIMEOUT := 5.0
+const PEER_TIMEOUT_MS := 2000       ## a silent peer is dropped after ~2-4 s (loopback only)           ## a peer that has not said hello by then is dropped
 const BIND_ADDRESS := "127.0.0.1"    ## loopback only (G3 decision: local/LAN, nothing public)
 
 var server: ServerMain
@@ -54,6 +55,8 @@ func _process(_delta: float) -> void:
 		var peer: ENetPacketPeer = ev[1]
 		match kind:
 			ENetConnection.EVENT_CONNECT:
+				# loopback: notice a vanished client within seconds, not ENet's default ~30 s
+				peer.set_timeout(PEER_TIMEOUT_MS / 2, PEER_TIMEOUT_MS, PEER_TIMEOUT_MS * 2)   # limit < min < max
 				_peers[peer] = {"guard": Protocol.PeerGuard.new(), "since": now, "name": "", "id": _next_id}
 				print("[net] peer %d connected" % _next_id)
 				_next_id += 1
@@ -95,7 +98,7 @@ func _receive(peer: ENetPacketPeer, bytes: PackedByteArray, now: float) -> void:
 						_drop(peer, g["reason"])
 						return
 					p["name"] = msg["name"]
-					_send(peer, {"type": "welcome", "name": msg["name"], "peer": p["id"]})
+					_send(peer, {"type": "welcome", "name": msg["name"], "peer": p["id"], "server_pid": OS.get_process_id()})
 					print("[net] peer %d welcomed" % p["id"])
 				"bye":
 					_drop(peer, "Bye")

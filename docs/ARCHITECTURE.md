@@ -230,3 +230,28 @@ If the save cannot be loaded the game does not start and writes nothing.
 - Evidence: in-process injected crashes (X04-X08, X13, X23), real process kills
   (server_boundary SIGTERM/kill -9, lock_race writer killed mid-save), power loss NOT
   covered (no fsync / directory sync).
+
+## G3.0 local lifecycle (client starts its own server) - built 2026-12-19
+
+- `--client --play-local`: LocalPlay starts ONE child server (same Godot binary,
+  `--headless -- --server --world <user://saves/g3_net_dev> --port P --idle-stop-seconds 60`),
+  connects, and counts a welcome only if `server_pid` in it is its own child (a foreign
+  server already on the port was found to welcome the client otherwise). Port taken
+  (child exit 8) -> next port, 10 tries. Child exits before welcome -> its exit code is
+  reported, client exit 9; never a fallback to files or standalone.
+- Quit: bye -> ClientStopRequest (create-only mkdir of `<world>.stop`) -> wait 10 s ->
+  child exit 0/7 reported; a child still running is left running (exit 12), never killed.
+- Server death under the client: reported, client exit 9, nothing written by the client.
+- Client death: the server notices the vanished peer (ENet peer timeout ~2-4 s on
+  loopback) and stops itself after `--idle-stop-seconds` with a graceful save; the world
+  is kept and reopened by the next session.
+- The client's only filesystem capability (owner-approved 2026-12-19): ClientStopRequest,
+  no path argument, fixed DEV path, mkdir only (fails on anything already there,
+  including a symlink), refuses a symlinked parent. The server removes an EMPTY directory
+  request with rmdir; a non-empty directory is kept and the stop is reported incomplete
+  (exit 7). B03 allows exactly that file and those calls; B07 tests it in-process
+  (repeat, pre-existing file untouched, symlink not followed, symlinked parent refused);
+  tests/nonroot_stop.sh: no permission -> CannotCreate, nothing created;
+  tests/lifecycle.sh: two simultaneous requests -> one created, one Exists, one stop.
+- Evidence: tests/lifecycle.sh (13 checks, separate processes, throwaway user folder).
+  Not covered: Windows (create_process, exit codes, ENet timeouts), the editor.

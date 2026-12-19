@@ -17,7 +17,7 @@ built and tested in the cloud. Do not try to run two game clients on this PC. Re
    (Optional: `certutil -hashfile <path to Godot_v4.8-stable_win64.exe.zip> SHA512`,
    compare with docs/WINDOWS_CHECK.md.)
 3. **Tests:** open `tests/TestRunner.tscn`, press **F6**. Expect
-   `AFTERMATH tests: 156 passed, 0 failed (11 files)` in the Output panel.
+   `AFTERMATH tests: 157 passed, 0 failed (11 files)` in the Output panel.
    Copy the last lines if anything fails.
 4. **Play once:** press **F5**. (Actions are refused for the first 1.5 s after start.)
    - Walk to the grey rack, look at it, **E** (axe).

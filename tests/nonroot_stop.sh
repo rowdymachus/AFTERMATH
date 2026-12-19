@@ -61,6 +61,13 @@ ls "$W3" | grep -q "\.tmp$" && bad "temp files left behind" || ok "no temp files
 n=$(srv --world "$W3" --run-seconds 1); nc=$?
 [ $nc -eq 0 ] && echo "$n" | grep -q "ready .*planks=2" && ok "next start takes over the dead owner's lock and loads the last saved state (2 planks)" || bad "next start: $nc $n"
 
+# 4. the client's create-only stop request without permission: refused, nothing created
+H="$BASE/userdata"; SAVES="$H/godot/app_userdata/AFTERMATH/saves"; mkdir -p "$SAVES"; chmod 555 "$SAVES"
+r=$(XDG_DATA_HOME="$H" HOME="$BASE/h" "$GODOT" --headless --path "$ROOT" -- --client --request-stop-only 2>&1 | grep "stop request")
+chmod 755 "$SAVES"
+echo "$r" | grep -q "created=false reason=CannotCreate" && [ -z "$(ls -A "$SAVES")" ] \
+  && ok "client stop request in a folder it may not write: CannotCreate, nothing created" || bad "client capability: $r $(ls -A "$SAVES")"
+
 rm -rf "$BASE"
 if [ $fail -eq 0 ]; then echo "NONROOT STOP: PASS (user $(id -un))"; else echo "NONROOT STOP: FAIL"; fi
 exit $fail

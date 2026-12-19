@@ -4,6 +4,7 @@ extends Node
 ##   godot --path <project> -- --client [--quit]                         (start, report, exit)
 ##   godot --path <project> -- --client --port N [--address 127.0.0.1] [--name NAME]
 ##        [--quit-after-welcome]                                         (hello/welcome)
+##   godot --path <project> -- --client --play-local ...   (starts its own local server: LocalPlay)
 ## It claims the "client" role first, so this process can never open a world store
 ## (SplitSaveStore is inert in this role). This script and everything it uses must not
 ## reference the store, the save backend, GameSession or WorldAdapter;
@@ -29,6 +30,16 @@ func _ready() -> void:
 		get_tree().quit(4)
 		return
 	var args := OS.get_cmdline_user_args()
+	if "--play-local" in args:
+		var lp := LocalPlay.new()
+		lp.name = "LocalPlay"
+		add_child(lp)
+		return
+	if "--request-stop-only" in args:   # test/tool helper: the capability alone
+		var r := ClientStopRequest.request_stop()
+		print("[client] stop request created=%s reason=%s path=%s" % [r["created"], r["reason"], ClientStopRequest.stop_path()])
+		get_tree().quit(0)
+		return
 	var port := 0
 	var address := "127.0.0.1"
 	var i := 0

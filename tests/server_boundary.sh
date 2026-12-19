@@ -122,9 +122,9 @@ wait $R4; rc=$?
 #     the next start refuses until the operator clears it
 run --server --world "$W" > "$DIR/r5.txt" &
 R5=$!
-waitfor "$DIR/r5.txt" "\[server\] ready"; mkdir "$W.stop"; touch "$W.stop/keep"
+waitfor "$DIR/r5.txt" "\[server\] ready"; mkdir "$DIR/stopdir"; touch "$DIR/stopdir/keep"; mv "$DIR/stopdir" "$W.stop"   # appears non-empty, atomically
 wait $R5; rc=$?
-[ $rc -eq 7 ] && [ -f "$W.stop/keep" ] && [ ! -d "$W/world.lock" ] && grep -q "incomplete" "$DIR/r5.txt" && ok "directory request: exit 7 (incomplete), lock released, directory kept" || bad "dir request: $rc $(cat "$DIR/r5.txt")"
+[ $rc -eq 7 ] && [ -f "$W.stop/keep" ] && [ ! -d "$W/world.lock" ] && grep -q "incomplete" "$DIR/r5.txt" && ok "NON-EMPTY directory request: exit 7 (incomplete), lock released, directory kept" || bad "dir request: $rc $(cat "$DIR/r5.txt")"
 o=$(run --server --world "$W" --run-seconds 1); oc=$?
 [ $oc -eq 6 ] && ok "next start refuses while that request is still there (exit 6)" || bad "after dir request: $oc"
 rm -rf "$W.stop"

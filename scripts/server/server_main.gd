@@ -16,8 +16,9 @@ extends Node
 ##    silently consumed by startup; one created at any moment after that check is honoured.
 ##  - Any entry at the stop path counts as a request (file, symlink, directory). Only its
 ##    presence is checked, never its content, so an unreadable file still stops the server.
-##  - On stop the server removes a file or symlink (the link itself, never its target).
-##    A directory is left alone. If the request cannot be removed, or the final save
+##  - On stop the server removes a file or symlink (the link itself, never its target)
+##    or an EMPTY directory (the client's create-only request). A non-empty directory
+##    is left alone. If the request cannot be removed, or the final save
 ##    failed, the server still releases its lock but exits 7 (stop incomplete), never 0.
 ## OS signals are NOT a graceful stop: SIGTERM/SIGKILL end the process without a save
 ## (tested in tests/server_boundary.sh as the crash path: the next server takes over the
@@ -43,13 +44,18 @@ var _drain_left := 0.0
 var net: ServerNet
 const DRAIN_SECONDS := 0.5           ## peers get ShuttingDown, then the final save
 var _drain_seconds := DRAIN_SECONDS
+## With --port and --idle-stop-seconds N: no peer connected for N seconds -> graceful
+## stop (save + release). The world itself persists; it is reopened on the next start.
+var _idle_stop := 0.0
+var _idle_for := 0.0
 var _stop_poll_left := 0.0
 const STOP_POLL_SECONDS := 0.2
 
 
 static func parse_args(args: PackedStringArray) -> Dictionary:
 	var out := {"world": "", "run_seconds": -1.0, "stop_file": "", "seed_planks": 0, "test_add_planks": 0,
-		"test_startup_delay": 0.0, "port": 0, "test_drain_seconds": -1.0}
+		"test_startup_delay": 0.0, "port": 0, "test_drain_seconds": -1.0,
+		"idle_stop_seconds": 0.0}
 	var i := 0
 	while i < args.size():
 		var a := args[i]
@@ -63,6 +69,7 @@ static func parse_args(args: PackedStringArray) -> Dictionary:
 			"--test-startup-delay": out["test_startup_delay"] = v.to_float(); i += 1
 			"--port": out["port"] = v.to_int(); i += 1
 			"--test-drain-seconds": out["test_drain_seconds"] = v.to_float(); i += 1
+			"--idle-stop-seconds": out["idle_stop_seconds"] = v.to_float(); i += 1
 		i += 1
 	return out
 
@@ -114,6 +121,10 @@ func _ready() -> void:
 		return
 	# Stop control is checked BEFORE the world is touched.
 	_stop_file = a["stop_file"] if a["stop_file"] != "" else default_stop_path(world_dir)
+	# the folder that holds the world (and its stop path) belongs to the server: make it
+	# on a first start so a new world has a control location (nothing else is created)
+	if a["stop_file"] == "":
+		DirAccess.make_dir_recursive_absolute(world_dir.simplify_path().get_base_dir())
 	var why := stop_path_problem(world_dir, _stop_file)
 	if why != "":
 		_exit(6, why)
@@ -167,6 +178,7 @@ func _ready() -> void:
 			_exit(8, err)
 			return
 		add_child(net)
+	_idle_stop = a["idle_stop_seconds"]
 	if a["run_seconds"] > 0.0:
 		_deadline = Time.get_ticks_msec() / 1000.0 + a["run_seconds"]
 	print("[server] ready world=%s source=%s generation=%d planks=%d walls=%d" % [world_dir, loaded["source"],
@@ -193,6 +205,11 @@ func _process(delta: float) -> void:
 	if _stop_poll_left <= 0.0:
 		_stop_poll_left = STOP_POLL_SECONDS
 		if stop_entry(_stop_file) != "none":
+			stop_now = true
+	if net != null and _idle_stop > 0.0:
+		_idle_for = _idle_for + delta if net.peer_count() == 0 else 0.0
+		if _idle_for >= _idle_stop:
+			print("[server] idle: no player for %.0f s, stopping (the world is saved and kept)" % _idle_stop)
 			stop_now = true
 	if stop_now:
 		shutdown()
@@ -245,7 +262,12 @@ func _finish_shutdown() -> void:
 		if DirAccess.remove_absolute(_stop_file) != OK or stop_entry(_stop_file) != "none":
 			problems.append("stop request could not be removed: " + _stop_file)
 	elif kind == "dir":
-		problems.append("stop request is a directory and was left in place: " + _stop_file)
+		# An EMPTY directory is the client's create-only stop request (ClientStopRequest,
+		# mkdir). rmdir removes only an empty directory and never follows a link. A
+		# directory with anything in it was not made by the client: kept, exit 7.
+		if not DirAccess.get_files_at(_stop_file).is_empty() or not DirAccess.get_directories_at(_stop_file).is_empty() \
+				or DirAccess.remove_absolute(_stop_file) != OK or stop_entry(_stop_file) != "none":
+			problems.append("stop request is a non-empty directory (or could not be removed) and was left in place: " + _stop_file)
 	if problems.is_empty():
 		print("[server] stopped, lock released")
 		get_tree().quit(0)
