@@ -111,7 +111,7 @@ func _receive(peer: ENetPacketPeer, bytes: PackedByteArray, now: float) -> void:
 					# from the cache and never executed twice.
 					var res: Dictionary = server.network_request(p["name"], msg["intent"])
 					var out := {"seq": msg["seq"], "ok": res["ok"], "reason": res["reason"]}
-					for k in ["item_id", "quantity", "remaining"]:
+					for k in ["item_id", "quantity", "remaining", "replayed"]:
 						if res.has(k):
 							out[k] = res[k]
 					guard.remember(msg["seq"], out, now)

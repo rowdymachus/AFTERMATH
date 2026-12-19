@@ -36,6 +36,9 @@ var limit := 4.0
 var you: Variant = {}
 var next_seq := 1
 var deplete_at := 0.0
+var rids: Array = []
+var deplete_count := 5
+var lost_until := -1.0
 
 
 func _initialize() -> void:
@@ -45,7 +48,9 @@ func _initialize() -> void:
 	port = a[1].to_int()
 	if a.size() > 2:
 		player = a[2]
-	limit = {"silent": 8.0, "hold": 30.0, "reconnect": 6.0, "harvest_deplete": 7.5}.get(scenario, 4.0)
+	for k in range(3, a.size()):
+		rids.append(a[k])
+	limit = {"silent": 8.0, "hold": 30.0, "reconnect": 6.0, "harvest_deplete": 7.5, "harvest_three": 5.0}.get(scenario, 4.0)
 	_connect()
 
 
@@ -62,8 +67,12 @@ func _hello(v: int = 1) -> void:
 		net.send_raw(JSON.stringify({"v": v, "type": "hello", "name": player, "key": key}).to_utf8_buffer())
 
 
-func _harvest(seq: int, node: Variant) -> void:
-	net.send({"type": "intent", "seq": seq, "intent": {"kind": "harvest", "node_id": node}})
+func _rid() -> String:
+	return Crypto.new().generate_random_bytes(16).hex_encode()
+
+
+func _harvest(seq: int, node: Variant, rid: String = "") -> void:
+	net.send({"type": "intent", "seq": seq, "intent": {"kind": "harvest", "node_id": node, "rid": rid if rid != "" else _rid()}})
 
 
 func _bad(n: int) -> void:
@@ -80,6 +89,14 @@ func _done() -> void:
 
 func _process(delta: float) -> bool:
 	t += delta
+	if lost_until > 0.0:
+		net.poll()                      # services ENet; every reply is DISCARDED unread
+		if t >= lost_until:
+			print("NETTEST lost_reply sent rid=%s and disconnected without reading any reply" % rids[0])
+			net.close()
+			quit(0)
+			return true
+		return false
 	for ev in net.poll():
 		match ev["kind"]:
 			"connected":
@@ -91,7 +108,7 @@ func _process(delta: float) -> bool:
 						welcomes += 1
 						you = m.get("you", {})
 					"refuse": refusals.append(str(m.get("reason")))
-					"result": results.append(("ok%d" % int(m.get("remaining", -1))) if m.get("ok") else str(m.get("reason")))
+					"result": results.append((("ok%d" % int(m.get("remaining", -1))) + ("R" if m.get("replayed", false) else "")) if m.get("ok") else str(m.get("reason")))
 			"disconnected":
 				disconnected = true
 	if scenario == "reconnect" and round == 1 and step == 1 and t > 1.0:
@@ -99,7 +116,9 @@ func _process(delta: float) -> bool:
 		round = 2
 		step = 0
 		_connect()
-	if scenario == "harvest_deplete" and step == 1 and next_seq <= 5 and t >= deplete_at:
+	if scenario == "harvest_three":
+		deplete_count = 3
+	if scenario in ["harvest_deplete", "harvest_three"] and step == 1 and next_seq <= deplete_count and t >= deplete_at:
 		_harvest(next_seq, "oak_1")
 		next_seq += 1
 		deplete_at = t + 1.05     # just over the 0.9 s server cooldown
@@ -165,8 +184,24 @@ func _on_connected() -> void:
 			net.send({"type": "intent", "seq": 3, "intent": {"kind": "craft", "station_id": "saw_1", "recipe_id": "plank"}})
 			net.send({"type": "intent", "seq": 4, "intent": {"kind": "harvest"}})
 			_harvest(5, "x".repeat(200))
-		"harvest_deplete":
+		"harvest_deplete", "harvest_three":
 			_hello()
+		"lost_reply":
+			# send, then vanish before the reply can be read: the server commits, the
+			# client never learns the outcome
+			_hello()
+			_harvest(1, "oak_1", rids[0])
+			lost_until = t + 0.6        # keep the link up so ENet delivers, but read nothing
+		"retry":
+			_hello()
+			_harvest(1, "oak_1", rids[0])
+		"race_last":
+			_hello()
+			_harvest(1, "oak_1", rids[0])
+			_harvest(2, "oak_1", rids[1])
+		"no_rid":
+			_hello()
+			net.send({"type": "intent", "seq": 1, "intent": {"kind": "harvest", "node_id": "oak_1"}})
 		"move":
 			_hello()
 			net.send({"type": "move", "t": 0.1, "pos": [1.0, 0.0, -2.0], "on_floor": true})

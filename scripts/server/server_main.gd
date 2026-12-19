@@ -160,6 +160,9 @@ func _ready() -> void:
 		_exit(3, "world could not be loaded: %s (nothing written)" % loaded["reason"])
 		return
 	session = GameSession.new(loaded["data"])
+	var ledger_note := RequestLedger.sanitize(session.save)
+	if ledger_note != "":
+		print("[server] ", ledger_note)
 	if loaded["source"] == "new":
 		if a["seed_planks"] > 0: # test/dev seeding of a NEW world only
 			InventoryRules.add(session.save["inventory"], "plank", a["seed_planks"])
@@ -276,8 +279,19 @@ func network_request(peer_name: String, intent: Variant) -> Dictionary:
 	var why := network_gate(intent, peer_name, _session_owner, _stopping or session == null)
 	if why != "":
 		return {"ok": false, "reason": why}
+	# Every network intent carries a client-chosen request id that it reuses on retry.
+	var rid: Variant = intent.get("rid")
+	if not RequestLedger.valid_rid(rid):
+		return {"ok": false, "reason": "BadRequestId"}
+	var done := RequestLedger.lookup(session.save, rid)
+	if not done.is_empty():
+		done["replayed"] = true
+		print("[server] %s by %s: rid already applied, answered from the record (not executed)" % [intent["kind"], peer_name])
+		return done
 	var r := request(intent)   # the single trusted entry (refuses ShuttingDown itself too)
 	if r["ok"] and session.dirty:
+		# the record goes into the SAME save as the change: both persist or neither does
+		RequestLedger.record(session.save, rid, r, int(Time.get_unix_time_from_system()))
 		var saved := store.save(session.save)
 		r["saved"] = saved["ok"]
 		if not saved["ok"]:

@@ -271,9 +271,19 @@ If the save cannot be loaded the game does not start and writes nothing.
   network is not approved, so a real client is TooFar from the oak. Tests use server-side
   DEV fixtures `--test-player-pos` and `--test-give-tool` (taking a tool is not a network
   action yet). No client can set either.
-- Welcome carries `you = {wood, nodes}` for the session owner, so a client that lost a
-  reply (disconnect) can see what actually happened; a new connection is a new seq space,
-  so the client must check this instead of blindly resending.
+- Welcome carries `you = {wood, nodes}` for the session owner (reconciliation view).
+- **Exactly-once across reconnect and restart (2026-12-20):** every network intent
+  carries a client-chosen request id `rid` (16-64 lowercase hex) that the client REUSES
+  when it retries after a lost reply, reconnect or server restart. `RequestLedger`
+  records the result of every state-changing request in the PLAYER file in the same
+  commit as the change (journal), bounded to 256 entries (oldest dropped). A known rid is
+  answered from the record (`replayed: true`) and never executed again; refusals are not
+  recorded and may be retried. Missing/invalid rid -> BadRequestId. Limits: a retry
+  older than the last 256 state-changing requests is not recognised; the seq cache is
+  still per connection.
+- Competing requests for the last unit: the single-threaded session decides strictly in
+  order; one wins, the other gets a deterministic refusal (Cooldown at the same instant,
+  Depleted later); a replay of the winner's rid returns its recorded result.
 - Evidence: tests/net_harvest.sh (separate processes, loopback): success + immediate save,
   duplicate seq executed once, spam (RateLimited + Cooldown, <=1 success), unknown/bad/
   missing ids and other kinds refused, over-long id dropped at the edge, WrongSession,
@@ -289,7 +299,7 @@ If the save cannot be loaded the game does not start and writes nothing.
   directory in ANOTHER folder is removed through a swapped parent.
 - Client: re-checks its parent after the mkdir and reports ParentChanged; it has no
   delete capability, so at most one empty directory may exist at a swapped target.
-- Residual (documented, not closable in GDScript without fd-relative calls): the few
+- NOT race-free: residual (documented, not closable in GDScript without fd-relative calls): the few
   microseconds between the final re-check and the rmdir/unlink syscall. An attacker
   needs write access to the user's own saves folder (same user) to use it.
 - Evidence: tests/stop_race.sh, 7 checks with test-only windows

@@ -44,7 +44,7 @@ w_after_spam=$(wood "$W")
 sleep 1   # past the 0.9 s cooldown of the spam's one success (cooldown is checked first)
 # the 200-char node id breaks the protocol's 128-char string limit: dropped at the edge
 # (a strike, no result), so only 4 results come back
-expect "unknown node / bad id / craft / missing id: refused; over-long id dropped at the edge" "$(t harvest_bad $P rowdy)" "results=UnknownNode,BadIntent,NotAvailable,BadIntent "
+expect "unknown node / bad id / craft / missing request id: refused; over-long id dropped at the edge" "$(t harvest_bad $P rowdy)" "results=UnknownNode,BadIntent,NotAvailable,BadRequestId "
 # 5. wrong session: a second peer may connect but cannot act for the session owner
 t hold $P rowdy > "$DIR/hold.txt" &
 H=$!
@@ -81,6 +81,35 @@ expect "harvest before the crash: ok" "$(t harvest $((P+4)) rowdy)" "results=ok3
 kill -9 "$(cat "$W.pid")"; wait "$(cat "$W.pid")" 2>/dev/null
 start "$W" $((P+4)) --test-player-pos $NEAR
 expect "after kill -9 and restart the harvest is still there (2 wood, 3 left)" "$(t watch $((P+4)) rowdy)" 'you=\{"nodes":\{"oak_1":3(\.0)?\},"wood":2(\.0)?\}'
+stop "$W"
+
+# 11. lost reply -> reconnect -> retry with the SAME request id: executed once
+W="$DIR/w6"; start "$W" $((P+5)) --test-give-tool axe_basic --test-player-pos $NEAR
+RA=$(head -c16 /dev/urandom | od -An -tx1 | tr -d ' \n')
+t lost_reply $((P+5)) rowdy "$RA" > /dev/null
+waitfor "$W.log" "harvest by rowdy: ok=true"
+[ "$(wood "$W")" = "2" ] && ok "lost reply: the server committed and saved the harvest (2 wood)" || bad "lost reply: wood=$(wood "$W")"
+expect "retry with the same request id after reconnect: answered from the record (ok3R), not executed" "$(t retry $((P+5)) rowdy "$RA")" "results=ok3R "
+[ "$(wood "$W")" = "2" ] && [ "$(left "$W")" = "3" ] && ok "still exactly one harvest on disk (2 wood, 3 left)" || bad "retry: wood=$(wood "$W") left=$(left "$W")"
+# 12. ... and across a server crash + restart (the record is in the same save as the change)
+kill -9 "$(cat "$W.pid")"; wait "$(cat "$W.pid")" 2>/dev/null
+start "$W" $((P+5)) --test-player-pos $NEAR
+expect "retry after kill -9 + restart: still answered from the record (ok3R)" "$(t retry $((P+5)) rowdy "$RA")" "results=ok3R "
+[ "$(wood "$W")" = "2" ] && ok "exactly once across reconnect AND restart (2 wood)" || bad "restart retry: wood=$(wood "$W")"
+expect "a request without a request id: BadRequestId" "$(t no_rid $((P+5)) rowdy)" "results=BadRequestId "
+stop "$W"
+
+# 13. two eligible requests compete for oak_1's LAST unit
+W="$DIR/w7"; start "$W" $((P+6)) --test-give-tool axe_basic --test-player-pos $NEAR
+expect "three harvests leave one unit" "$(t harvest_three $((P+6)) rowdy)" "results=ok3,ok2,ok1 "
+RA=$(head -c16 /dev/urandom | od -An -tx1 | tr -d ' \n'); RB=$(head -c16 /dev/urandom | od -An -tx1 | tr -d ' \n')
+expect "two requests for the last unit at once: one wins (ok0), the other is refused (Cooldown)" "$(t race_last $((P+6)) rowdy "$RA" "$RB")" "results=ok0,Cooldown "
+[ "$(wood "$W")" = "8" ] && [ "$(left "$W")" = "0" ] && ok "disk consistent: 8 wood, oak_1 at 0" || bad "race: wood=$(wood "$W") left=$(left "$W")"
+sleep 1
+expect "the winner's request id replayed at the boundary: ok0R (not Depleted, not executed)" "$(t retry $((P+6)) rowdy "$RA")" "results=ok0R "
+sleep 1
+expect "the loser's request id retried later: Depleted (re-checked, nothing to take)" "$(t retry $((P+6)) rowdy "$RB")" "results=Depleted "
+[ "$(wood "$W")" = "8" ] && ok "still 8 wood" || bad "after race retries: wood=$(wood "$W")"
 stop "$W"
 
 rm -rf "$DIR"

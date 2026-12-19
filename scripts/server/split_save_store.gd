@@ -355,10 +355,13 @@ static func split(combined: Dictionary, p_player_id: String) -> Dictionary:
 	world["role"] = "world"
 	world["inventory"] = []
 	world["quarantine"] = []
+	world.erase(RequestLedger.FIELD)         # the request ledger belongs to the player
 	var player := SaveSchema.create_template()
 	player["role"] = "player"
 	player["player_id"] = p_player_id
 	player["inventory"] = combined["inventory"].duplicate(true)
+	if combined.has(RequestLedger.FIELD):
+		player[RequestLedger.FIELD] = combined[RequestLedger.FIELD].duplicate(true)
 	player["created_at"] = combined.get("created_at", 0)
 	player["updated_at"] = combined.get("updated_at", 0)
 	for e in combined["quarantine"]:
@@ -371,6 +374,8 @@ static func join(world: Dictionary, player: Dictionary) -> Dictionary:
 	var combined: Dictionary = world.duplicate(true)
 	combined.erase("role")
 	combined["inventory"] = player["inventory"].duplicate(true)
+	if player.has(RequestLedger.FIELD):
+		combined[RequestLedger.FIELD] = player[RequestLedger.FIELD].duplicate(true)
 	combined["quarantine"] = world["quarantine"].duplicate(true) + player["quarantine"].duplicate(true)
 	combined["repair_log"] = (world["repair_log"] + player["repair_log"]).slice(-SaveSchema.MAX_REPAIR_LOG_ENTRIES)
 	combined["updated_at"] = maxi(int(world.get("updated_at", 0)), int(player.get("updated_at", 0)))
