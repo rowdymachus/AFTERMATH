@@ -9,6 +9,7 @@ func _session(inventory: Array = []) -> GameSession:
 	var save := SaveSchema.create_template()
 	save["inventory"] = inventory
 	SaveSchema.normalize(save, 1)
+	GameSession.normalize_claims(save)   # fixtures holding an axe are already-claimed saves
 	var s := GameSession.new(save)
 	s.clock = func() -> float: return t
 	s.wall_clock = func() -> int: return 1_800_000_000 + int(t)
@@ -105,7 +106,7 @@ func test_g07_starter_axe_once() -> bool:
 	var s := _session()
 	player_pos = Vector3(-2, 0, 0)
 	check(s.handle_intent({"kind": "take_tool", "giver_id": "rack_1"})["ok"])
-	check_eq(s.handle_intent({"kind": "take_tool", "giver_id": "rack_1"})["reason"], "AlreadyOwned")
+	check_eq(s.handle_intent({"kind": "take_tool", "giver_id": "rack_1"})["reason"], "AlreadyClaimed")
 	check_eq(InventoryRules.count(s.save["inventory"], "axe_basic"), 1)
 	return true
 
@@ -365,4 +366,58 @@ func test_g21_preview_matches_place_and_changes_nothing() -> bool:
 	check(s2.handle_intent({"kind": "place", "type": "plank_wall", "x": 23, "z": 20, "r": 0})["ok"])
 	check(s2.preview_place("plank_wall", 25, 20, 0)["ok"], "preview right after a place is not a Cooldown")
 	check_eq(s2.handle_intent({"kind": "place", "type": "plank_wall", "x": 25, "z": 20, "r": 0})["reason"], "Cooldown", "the real place still is:")
+	return true
+
+
+func test_g22_starter_axe_is_a_durable_one_time_claim() -> bool:
+	var s := _session()
+	player_pos = Vector3(-2, 0, 0)      # at the rack
+	var first := s.handle_intent({"kind": "take_tool", "giver_id": "rack_1"})
+	check(first["ok"], str(first))
+	check_eq(s.save[GameSession.CLAIMS].get(GameSession.STARTER_CLAIM), true, "claim recorded with the axe:")
+	check_eq(s.handle_intent({"kind": "take_tool", "giver_id": "rack_1"})["reason"], "AlreadyClaimed")
+	# the axe is gone (by any future means): the claim still stands - no second axe
+	s.save["inventory"] = []
+	check_eq(s.handle_intent({"kind": "take_tool", "giver_id": "rack_1"})["reason"], "AlreadyClaimed", "after losing the axe:")
+	check_eq(InventoryRules.count(s.save["inventory"], "axe_basic"), 0, "no axe re-granted:")
+	# the claim travels in the PLAYER file
+	var parts := SplitSaveStore.split(s.save, "local")
+	check(parts["player"].has(GameSession.CLAIMS) and not parts["world"].has(GameSession.CLAIMS), "claims live in the player file")
+	check_eq(SplitSaveStore.join(parts["world"], parts["player"])[GameSession.CLAIMS].get(GameSession.STARTER_CLAIM), true, "and come back:")
+	return true
+
+
+func test_g23_claim_migration_and_invariant() -> bool:
+	var old := SaveSchema.create_template()
+	old["inventory"] = [{"item_id": "axe_basic", "quantity": 1}]
+	SaveSchema.normalize(old, 1)
+	check(GameSession.normalize_claims(old) != "", "an old save holding the axe gets the claim")
+	check_eq(old[GameSession.CLAIMS][GameSession.STARTER_CLAIM], true)
+	var fresh := SaveSchema.create_template()
+	SaveSchema.normalize(fresh, 1)
+	check_eq(GameSession.normalize_claims(fresh), "", "a fresh save: no note")
+	check_eq(fresh[GameSession.CLAIMS], {}, "and no claim yet:")
+	var odd := SaveSchema.create_template()
+	SaveSchema.normalize(odd, 1)
+	odd[GameSession.CLAIMS] = {GameSession.STARTER_CLAIM: "yes"}
+	GameSession.normalize_claims(odd)
+	check_eq(odd[GameSession.CLAIMS][GameSession.STARTER_CLAIM], true, "an odd value is read as claimed (fail closed):")
+	var garbage := SaveSchema.create_template()
+	SaveSchema.normalize(garbage, 1)
+	garbage[GameSession.CLAIMS] = [1, 2]
+	check(GameSession.normalize_claims(garbage) != "", "garbage claims rebuilt")
+	# invariant: holding the axe without a claim is never a valid committed state
+	var bad := SaveSchema.create_template()
+	bad["inventory"] = [{"item_id": "axe_basic", "quantity": 1}]
+	bad[GameSession.CLAIMS] = {}
+	check(GameSession.claims_problem(bad) != "", "axe without claim is an invariant violation")
+	bad[GameSession.CLAIMS] = {GameSession.STARTER_CLAIM: true}
+	check_eq(GameSession.claims_problem(bad), "")
+	# a session built on an old save marks itself dirty so the migrated claim is saved
+	var old2 := SaveSchema.create_template()
+	old2["inventory"] = [{"item_id": "axe_basic", "quantity": 1}]
+	SaveSchema.normalize(old2, 1)
+	var s := GameSession.new(old2)
+	check(s.dirty, "a session built on an old axe-holding save is dirty, so the migrated claim gets saved")
+	check_eq(s.save[GameSession.CLAIMS].get(GameSession.STARTER_CLAIM), true, "session holds the claim:")
 	return true

@@ -57,6 +57,46 @@ var dirty := false
 func _init(loaded_save: Dictionary) -> void:
 	assert(SaveSchema.check_invariants(loaded_save) == "", "GameSession needs a normalized save")
 	save = loaded_save
+	claims_note = normalize_claims(save)
+	if claims_note != "":
+		dirty = true
+
+
+## The starter axe is a ONE-TIME claim per player, recorded durably in "claims" (player
+## file) in the same commit as the axe itself. Migration: an older save that already
+## holds the starter axe (or bad claims data) gets the claim set - never cleared.
+const CLAIMS := "claims"
+const STARTER_CLAIM := "starter_axe"
+var claims_note := ""
+
+
+static func normalize_claims(data: Dictionary) -> String:
+	var notes: Array[String] = []
+	if typeof(data.get(CLAIMS)) != TYPE_DICTIONARY:
+		if data.has(CLAIMS):
+			notes.append("claims was not a dictionary; rebuilt")
+		data[CLAIMS] = {}
+	var c: Dictionary = data[CLAIMS]
+	if c.has(STARTER_CLAIM) and not _is_true(c[STARTER_CLAIM]):
+		c[STARTER_CLAIM] = true        # any odd value is read as "claimed" (fail closed)
+		notes.append("starter claim had a bad value; kept as claimed")
+	if InventoryRules.count(data["inventory"], ResourceConfig.STARTER_TOOL) > 0 and not _is_true(c.get(STARTER_CLAIM)):
+		c[STARTER_CLAIM] = true
+		notes.append("starter axe already owned: claim recorded")
+	return "; ".join(notes)
+
+
+static func _is_true(v: Variant) -> bool:
+	return typeof(v) == TYPE_BOOL and v == true
+
+
+## Invariant used by every commit: holding the starter axe implies the claim is recorded.
+static func claims_problem(data: Dictionary) -> String:
+	if typeof(data.get(CLAIMS)) != TYPE_DICTIONARY:
+		return "claims missing"
+	if InventoryRules.count(data["inventory"], ResourceConfig.STARTER_TOOL) > 0 and not _is_true(data[CLAIMS].get(STARTER_CLAIM)):
+		return "starter axe held without a recorded claim"
+	return ""
 
 
 # ---------------------------------------------------------------- world registration (trusted side)
@@ -213,10 +253,14 @@ func _take_tool(giver_id: Variant) -> Dictionary:
 		return _no("UnknownGiver")
 	if not _in_range(givers[giver_id]["position"], ResourceConfig.GIVER_INTERACT_RANGE):
 		return _no("TooFar")
-	if InventoryRules.count(save["inventory"], ResourceConfig.STARTER_TOOL) > 0:
-		return _no("AlreadyOwned")
+	# durable one-time claim: once taken, never again - even if the axe is later gone
+	if _is_true(save[CLAIMS].get(STARTER_CLAIM)):
+		return _no("AlreadyClaimed")
 	var result := _commit(func(draft: Dictionary) -> Dictionary:
-		return InventoryRules.add(draft["inventory"], ResourceConfig.STARTER_TOOL, 1))
+		var r := InventoryRules.add(draft["inventory"], ResourceConfig.STARTER_TOOL, 1)
+		if r["ok"]:
+			draft[CLAIMS][STARTER_CLAIM] = true    # same commit as the axe
+		return r)
 	if not result["ok"]:
 		return _no("InventoryFull" if result["reason"] == "NoSpace" else result["reason"])
 	return {"ok": true, "reason": ""}
@@ -363,6 +407,8 @@ func _commit(change: Callable) -> Dictionary:
 	if not r["ok"]:
 		return r
 	var problem := SaveSchema.check_invariants(draft)
+	if problem == "":
+		problem = claims_problem(draft)
 	if problem != "":
 		push_error("GameSession: change refused by invariants: " + problem)
 		return {"ok": false, "reason": "Invariant"}

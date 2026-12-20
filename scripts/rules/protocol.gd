@@ -8,7 +8,7 @@ extends RefCounted
 ## and "type". Server-side, every incoming packet goes through decode_c2s() BEFORE
 ## anything else; a message that fails is dropped and counted as a strike.
 ##
-## Client -> server: hello {name, key} · intent {seq, intent} · move {t, pos[3], on_floor} · bye
+## Client -> server: hello {name, key} · intent {seq, intent} · move {n, dir[2], ms} (an input, never a position) · bye
 ## Server -> client: welcome · result {seq, ok, reason} · world · inventory · correct {pos}
 ##                   · players · refuse {reason}
 ## The intent payload is exactly the G2 intent dictionary; GameSession validates it.
@@ -30,6 +30,7 @@ const KEY_MIN := 32
 const KEY_MAX := 64
 const MAX_SEQ := 2147483647
 const MAX_COORD := 1.0e6
+const MAX_MOVE_MS := 200              ## one move input covers at most this many ms
 
 ## Token buckets per peer: [refill per second, burst].
 const RATES := {
@@ -201,18 +202,21 @@ static func validate_c2s(m: Variant) -> Dictionary:
 			# the intent's own fields are checked by GameSession.handle_intent
 			return {"ok": true, "reason": "", "msg": {"type": "intent", "seq": int(seq), "intent": m["intent"]}}
 		"move":
-			var p: Variant = m.get("pos")
-			if typeof(p) != TYPE_ARRAY or p.size() != 3:
-				return bad.call("BadPos")
-			for c in p:
-				if not _is_num(c) or absf(c) > MAX_COORD:
-					return bad.call("BadPos")
-			if not _is_num(m.get("t")):
-				return bad.call("BadTime")
-			if typeof(m.get("on_floor")) != TYPE_BOOL:
-				return bad.call("BadFloor")
-			return {"ok": true, "reason": "", "msg": {"type": "move", "t": float(m["t"]),
-				"pos": Vector3(p[0], p[1], p[2]), "on_floor": m["on_floor"]}}
+			# A movement INPUT (owner approval 2026-12-20): a direction and how long it was
+			# held. Never a position: the server integrates and owns the position.
+			var n: Variant = m.get("n")
+			if not _is_int(n) or n < 1 or n > MAX_SEQ:
+				return bad.call("BadMoveSeq")
+			var d: Variant = m.get("dir")
+			if typeof(d) != TYPE_ARRAY or d.size() != 2 or not _is_num(d[0]) or not _is_num(d[1]) \
+					or is_nan(float(d[0])) or is_nan(float(d[1])) or Vector2(d[0], d[1]).length() > 1.001:
+				return bad.call("BadDir")
+			var ms: Variant = m.get("ms")
+			if not _is_int(ms) or ms < 1 or ms > MAX_MOVE_MS:
+				return bad.call("BadMoveTime")
+			if m.has("pos") or m.has("position"):
+				return bad.call("PositionNotAccepted")
+			return {"ok": true, "reason": "", "msg": {"type": "move", "n": int(n), "dir": Vector2(d[0], d[1]), "ms": int(ms)}}
 		"bye":
 			return {"ok": true, "reason": "", "msg": {"type": "bye"}}
 	return bad.call("UnknownType")

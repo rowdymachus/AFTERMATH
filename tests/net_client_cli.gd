@@ -9,10 +9,16 @@ extends SceneTree
 ##   oversized   a 3000-byte packet, then hello -> still welcomed
 ##   flood       25 bad packets carrying attacker text -> disconnected (TooManyBadMessages)
 ##   duphello    hello twice -> exactly one welcome, connection stays up
-##   nohello     a move before hello -> refuse NoHello + disconnect
+##   nohello     a move input before hello -> refuse NoHello + disconnect
 ##   silent      connect, say nothing -> refuse HelloTimeout + disconnect (~5 s)
 ##   intent      hello, intent seq 1 twice -> two results NotAvailable (no gameplay)
-##   move        hello, then a valid move sample -> refuse NotAvailable (no gameplay)
+##   move        hello, then one valid move INPUT -> a "correct" with the server position
+##   take_tool / take_twice / take_rid <rid>   starter-axe intents (tests/net_axe.sh)
+##   loop        walk to the rack, take the axe, walk to the oak, harvest (inputs only)
+##   speedhack   40 max-length move inputs in one frame -> distance capped by server time
+##   teleport    a move carrying a position, an over-long dir, then one valid input
+##   stale       move n=5, then n=5 and n=3 again -> StaleMove, nothing moves
+##   walk <dx,dz> <seconds>   hold a direction, print the server position
 ##   harvest / harvest_dup / harvest_spam / harvest_bad / harvest_deplete / watch
 ##               approved harvest intent cases (tests/net_harvest.sh); "watch" only says
 ##               hello and prints the welcome's "you" snapshot
@@ -43,6 +49,15 @@ var epoch := 0
 var auto_n := 0
 var retry_at := -1.0
 var retry_rid := ""
+var corrects: Array[String] = []
+var server_pos := ""
+var move_n := 0
+var plan: Array = []          ## queued steps: [kind, arg, arg]
+var walk_dir := Vector2.ZERO
+var walk_until := -1.0
+var next_move_at := 0.0
+var wait_until := -1.0
+var stale_pending := false
 
 
 func _initialize() -> void:
@@ -54,7 +69,8 @@ func _initialize() -> void:
 		player = a[2]
 	for k in range(3, a.size()):
 		rids.append(a[k])
-	limit = {"silent": 8.0, "hold": 30.0, "reconnect": 6.0, "harvest_deplete": 7.5, "harvest_three": 5.0}.get(scenario, 4.0)
+	limit = {"silent": 8.0, "hold": 30.0, "reconnect": 6.0, "harvest_deplete": 7.5, "harvest_three": 5.0,
+		"loop": 9.0, "take_twice": 5.0, "speedhack": 5.0}.get(scenario, 4.0)
 	if OS.get_environment("NETTEST_LIMIT") != "":
 		limit = OS.get_environment("NETTEST_LIMIT").to_float()
 	_connect()
@@ -80,14 +96,61 @@ func _harvest(seq: int, node: Variant, rid: String = "") -> void:
 	net.send({"type": "intent", "seq": seq, "intent": {"kind": "harvest", "node_id": node, "rid": rid}})
 
 
+func _take(seq: int, rid: String) -> void:
+	net.send({"type": "intent", "seq": seq, "intent": {"kind": "take_tool", "giver_id": "rack_1", "rid": rid}})
+
+
+func _move(dir: Vector2, ms: int, n: int = -1) -> void:
+	if n < 0:
+		move_n += 1
+		n = move_n
+	net.send({"type": "move", "n": n, "dir": [dir.x, dir.y], "ms": ms})
+
+
+## Runs the queued plan: walks send one 100 ms input every 100 ms (inputs only).
+func _run_plan() -> void:
+	if walk_until > 0.0:
+		if t >= walk_until:
+			walk_until = -1.0
+			wait_until = t + 0.3            # let the last corrections arrive
+		elif t >= next_move_at:
+			_move(walk_dir, 100)
+			next_move_at = t + 0.1
+		return
+	if wait_until > 0.0:
+		if t < wait_until:
+			return
+		wait_until = -1.0
+	if plan.is_empty():
+		return
+	var st: Array = plan.pop_front()
+	match st[0]:
+		"walk":
+			walk_dir = st[1]
+			walk_until = t + float(st[2])
+			next_move_at = t
+		"wait":
+			wait_until = t + float(st[1])
+		"take":
+			next_seq += 1
+			_take(next_seq, _rid(next_seq))
+			wait_until = t + 0.4
+		"harvest":
+			next_seq += 1
+			_harvest(next_seq, "oak_1", _rid(next_seq))
+			wait_until = t + 0.4
+		"print":
+			print("NETTEST at %s pos=%s" % [st[1], server_pos])
+
+
 func _bad(n: int) -> void:
 	for i in n:
 		net.send_raw(("ATTACKER_TEXT_%d {{{ not json" % i).to_utf8_buffer())
 
 
 func _done() -> void:
-	print("NETTEST %s welcome=%d refuse=%s results=%s disconnected=%s you=%s epoch=%d" % [scenario, welcomes,
-		",".join(refusals), ",".join(results), disconnected, JSON.stringify(you), epoch])
+	print("NETTEST %s welcome=%d refuse=%s results=%s disconnected=%s you=%s epoch=%d corrects=%s pos=%s" % [scenario, welcomes,
+		",".join(refusals), ",".join(results), disconnected, JSON.stringify(you), epoch, ",".join(corrects), server_pos])
 	net.close()
 	quit(0)
 
@@ -115,6 +178,10 @@ func _process(delta: float) -> bool:
 						epoch = int(m.get("epoch", 0))
 						_on_welcome()
 					"refuse": refusals.append(str(m.get("reason")))
+					"correct":
+						corrects.append("ok" if m.get("ok") else str(m.get("reason")))
+						var pp: Array = m.get("pos", [0, 0, 0])
+						server_pos = "%.2f,%.2f" % [float(pp[0]), float(pp[2])]
 					"result": results.append((("ok%d" % int(m.get("remaining", -1))) + ("R" if m.get("replayed", false) else "")) if m.get("ok") else str(m.get("reason")))
 			"disconnected":
 				disconnected = true
@@ -125,6 +192,23 @@ func _process(delta: float) -> bool:
 		_connect()
 	if scenario == "harvest_three":
 		deplete_count = 3
+	if scenario == "speedhack" and welcomes > 0 and deplete_at > 0.0 and t >= deplete_at:
+		deplete_at = -1.0
+		for i in 40:
+			_move(Vector2(1, 0), 200)
+	if scenario == "stale" and welcomes > 0 and plan.is_empty() and wait_until < 0.0 and move_n == 0:
+		_move(Vector2(1, 0), 100, 5)
+		move_n = 5
+		retry_at = -1.0
+		wait_until = t + 0.2
+		plan = [["wait", 0.0]]
+		stale_pending = true
+	if stale_pending and plan.is_empty() and wait_until < 0.0:
+		stale_pending = false
+		_move(Vector2(1, 0), 100, 5)
+		_move(Vector2(1, 0), 100, 3)
+	if welcomes > 0:
+		_run_plan()
 	if retry_at > 0.0 and t >= retry_at:
 		retry_at = -1.0
 		_harvest(3, "oak_1", retry_rid)
@@ -165,7 +249,7 @@ func _on_connected() -> void:
 			_hello()
 			_hello()
 		"nohello":
-			net.send({"type": "move", "t": 0.0, "pos": [0, 0, 0], "on_floor": true})
+			_move(Vector2(1, 0), 100)
 		"silent":
 			pass
 		"intent":
@@ -176,11 +260,9 @@ func _on_connected() -> void:
 			net.send(it)
 		"harvest", "watch_then_harvest", "watch", "harvest_dup", "harvest_spam", "harvest_bad", \
 				"harvest_deplete", "harvest_three", "lost_reply", "retry", "race_last", "no_rid", "refused_retry", \
-				"take_tool", "take_twice", "walk_to_tree", "harvest_then_same":
+				"take_tool", "take_twice", "take_rid", "harvest_then_same", "move", "loop", "speedhack", \
+				"teleport", "stale", "walk":
 			_hello()                  # the actions start when the welcome (with the epoch) arrives
-		"move":
-			_hello()
-			net.send({"type": "move", "t": 0.1, "pos": [1.0, 0.0, -2.0], "on_floor": true})
 		"reconnect":
 			if round == 1:
 				_bad(15)
@@ -200,6 +282,38 @@ func _arg_rid(i: int) -> String:
 
 func _on_welcome() -> void:
 	match scenario:
+		"move":
+			plan = [["wait", 0.2], ["walk", Vector2(1, 0), 0.1]]
+		"take_tool":
+			_take(1, _rid(1))
+		"take_rid":
+			_take(1, _arg_rid(0))
+		"take_twice":
+			_take(1, _rid(1))
+			next_seq = 1
+			plan = [["wait", 1.3], ["take"]]
+		"loop":
+			# spawn (0,-2) -> the rack at (-6,0): blocked by its collider, in reach
+			var to_rack := Vector2(-6, 2).normalized()
+			next_seq = 0
+			plan = [["wait", 0.15], ["walk", to_rack, 1.5], ["print", "rack"], ["take"],
+				["walk", Vector2(1, 0.03).normalized(), 2.6], ["print", "tree"], ["harvest"]]
+		"speedhack":
+			plan = [["wait", 0.5]]
+			retry_at = -1.0
+			lost_until = -1.0
+			deplete_at = t + 0.5      # reuse as a timer below
+		"teleport":
+			net.send_raw(JSON.stringify({"v": 1, "type": "move", "n": 1, "dir": [0, 0], "ms": 10, "pos": [6, 0, 0]}).to_utf8_buffer())
+			net.send_raw(JSON.stringify({"v": 1, "type": "move", "n": 2, "dir": [50, 0], "ms": 200}).to_utf8_buffer())
+			move_n = 2
+			plan = [["wait", 0.3], ["walk", Vector2(1, 0), 0.1]]
+		"stale":
+			plan = [["wait", 0.3]]
+			move_n = 0
+		"walk":
+			var d: PackedStringArray = rids[0].split(",")
+			plan = [["wait", 0.2], ["walk", Vector2(d[0].to_float(), d[1].to_float()), rids[1].to_float()]]
 		"harvest", "watch_then_harvest":
 			_harvest(1, "oak_1")
 		"harvest_dup":

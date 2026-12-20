@@ -134,7 +134,8 @@ func test_b06_network_adapter_cannot_reach_gameplay() -> bool:
 			code += line + "\n"
 	check("server.greet(" in code, "hello goes through ServerMain.greet()")
 	check("server.network_request(" in code, "intents go through ServerMain.network_request()")
-	code = code.replace("server.network_request(", "")
+	check("server.network_move(" in code, "movement inputs go through ServerMain.network_move()")
+	code = code.replace("server.network_request(", "").replace("server.network_move(", "")
 	for word in ["GameSession", "session", "request(", "SplitSaveStore", "store", "WorldAdapter", "handle_intent", "FileAccess", "DirAccess"]:
 		check(not word in code, "server_net.gd references %s" % word)
 	return true
@@ -184,15 +185,16 @@ func test_b07_client_stop_request_is_create_only() -> bool:
 	return true
 
 
-func test_b08_network_gate_allows_only_harvest_from_the_session_owner() -> bool:
+func test_b08_network_gate_allows_only_approved_intents_from_the_session_owner() -> bool:
 	var h := {"kind": "harvest", "node_id": "oak_1"}
 	check_eq(ServerMain.network_gate(h, "rowdy", "rowdy", false), "", "owner harvest passes the gate")
 	check_eq(ServerMain.network_gate(h, "rowdy", "rowdy", true), "ShuttingDown")
 	check_eq(ServerMain.network_gate(h, "other", "rowdy", false), "WrongSession", "another peer:")
 	check_eq(ServerMain.network_gate(h, "rowdy", "", false), "WrongSession", "no session owner:")
-	for k in ["craft", "take_tool", "place", "dismantle", "move", "teleport"]:
+	check_eq(ServerMain.network_gate({"kind": "take_tool"}, "rowdy", "rowdy", false), "", "take_tool (starter axe) passes the gate")
+	for k in ["craft", "place", "dismantle", "move", "teleport", "drop", "give", "sell"]:
 		check_eq(ServerMain.network_gate({"kind": k}, "rowdy", "rowdy", false), "NotAvailable", "%s:" % k)
 	for bad in [null, 5, "harvest", [], {"kind": 3}, {}]:
 		check_eq(ServerMain.network_gate(bad, "rowdy", "rowdy", false), "BadIntent", "%s:" % str(bad))
-	check_eq(ServerMain.NETWORK_INTENTS, ["harvest"], "exactly one approved network intent:")
+	check_eq(ServerMain.NETWORK_INTENTS, ["harvest", "take_tool"], "exactly the approved network intents:")
 	return true

@@ -23,8 +23,8 @@ func test_p01_valid_messages_round_trip() -> bool:
 	check(h["ok"] and h["msg"]["name"] == "Rowdy 2", str(h))
 	var i := Protocol.decode_c2s(_b({"type": "intent", "seq": 7, "intent": {"kind": "harvest", "node_id": "oak_1"}}))
 	check(i["ok"] and typeof(i["msg"]["seq"]) == TYPE_INT and i["msg"]["seq"] == 7, str(i))
-	var mv := Protocol.decode_c2s(_b({"type": "move", "t": 1.5, "pos": Protocol.vec_to_wire(Vector3(1, 2, 3)), "on_floor": true}))
-	check(mv["ok"] and mv["msg"]["pos"] == Vector3(1, 2, 3), str(mv))
+	var mv := Protocol.decode_c2s(_b({"type": "move", "n": 3, "dir": [0.6, -0.8], "ms": 100}))
+	check(mv["ok"] and mv["msg"]["n"] == 3 and mv["msg"]["dir"] == Vector2(0.6, -0.8) and mv["msg"]["ms"] == 100, str(mv))
 	check(Protocol.decode_c2s(_b({"type": "bye"}))["ok"])
 	return true
 
@@ -40,10 +40,13 @@ func test_p02_malformed_messages_are_rejected_with_a_reason() -> bool:
 		"BadSeq": [_b({"type": "intent", "seq": -1, "intent": {}}), _b({"type": "intent", "seq": 0, "intent": {}}), _b({"type": "intent", "seq": 1.5, "intent": {}}),
 			_b({"type": "intent", "seq": "1", "intent": {}}), _b({"type": "intent", "seq": 3000000000, "intent": {}})],
 		"BadIntent": [_b({"type": "intent", "seq": 1, "intent": "harvest"}), _b({"type": "intent", "seq": 1})],
-		"BadPos": [_b({"type": "move", "t": 0, "pos": [1, 2], "on_floor": true}), _b({"type": "move", "t": 0, "pos": [1, "2", 3], "on_floor": true}),
-			_b({"type": "move", "t": 0, "pos": [1, 2, 2e6], "on_floor": true})],
-		"BadTime": [_b({"type": "move", "pos": [1, 2, 3], "on_floor": true})],
-		"BadFloor": [_b({"type": "move", "t": 0, "pos": [1, 2, 3], "on_floor": 1})],
+		"BadMoveSeq": [_b({"type": "move", "dir": [1, 0], "ms": 50}), _b({"type": "move", "n": 0, "dir": [1, 0], "ms": 50}),
+			_b({"type": "move", "n": 1.5, "dir": [1, 0], "ms": 50})],
+		"BadDir": [_b({"type": "move", "n": 1, "dir": [2, 0], "ms": 50}), _b({"type": "move", "n": 1, "dir": [1], "ms": 50}),
+			_b({"type": "move", "n": 1, "dir": ["1", 0], "ms": 50}), _b({"type": "move", "n": 1, "dir": [0.8, 0.8], "ms": 50})],
+		"BadMoveTime": [_b({"type": "move", "n": 1, "dir": [1, 0], "ms": 0}), _b({"type": "move", "n": 1, "dir": [1, 0], "ms": 5000}),
+			_b({"type": "move", "n": 1, "dir": [1, 0], "ms": 10.5}), _b({"type": "move", "n": 1, "dir": [1, 0]})],
+		"PositionNotAccepted": [_b({"type": "move", "n": 1, "dir": [0, 0], "ms": 10, "pos": [6, 0, 0]})],
 	}
 	for reason in cases:
 		for bytes in cases[reason]:
@@ -237,7 +240,7 @@ func test_p12_only_rate_limited_consumes_a_seq() -> bool:
 		"gap": _intent(4),
 		"stale": _intent(1),
 		"second_hello": _b({"type": "hello", "name": "x", "key": KEY}),
-		"move_ok_no_seq": _b({"type": "move", "t": 1.0, "pos": [0, 0, 0], "on_floor": true}),
+		"move_ok_no_seq": _b({"type": "move", "n": 1, "dir": [0, 0], "ms": 10}),
 	}
 	for name in rejections:
 		var g: Protocol.PeerGuard = make.call()

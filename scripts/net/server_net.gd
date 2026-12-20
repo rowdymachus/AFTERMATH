@@ -2,8 +2,8 @@ class_name ServerNet
 extends Node
 ## G3.0 ENet adapter, server side: hello/welcome, plus the approved network intents
 ## (harvest only, owner approval 2026-12-20) handed to ServerMain.network_request().
-## Any other intent kind is answered NotAvailable by ServerMain's gate; a move is
-## answered NotAvailable here. The adapter never touches the session or files itself. Created only by ServerMain (role "server"); the
+## Any other intent kind is answered NotAvailable by ServerMain's gate. Movement inputs
+## go to ServerMain.network_move() (approval 2026-12-20). The adapter never touches the session or files itself. Created only by ServerMain (role "server"); the
 ## standalone game never creates one.
 ##
 ## Transport contract (protocol.gd): ENetConnection, channel 0 = reliable + ordered for
@@ -118,9 +118,13 @@ func _receive(peer: ENetPacketPeer, bytes: PackedByteArray, now: float) -> void:
 					var r := out.duplicate()
 					r["type"] = "result"
 					_send(peer, r)
-				_:
-					# move: movement over the network is not approved; nothing changes.
-					_send(peer, {"type": "refuse", "reason": "NotAvailable"})
+				"move":
+					# an INPUT (direction + duration); the server integrates and answers with
+					# the authoritative position. Not seq-cached: n ordering is in ServerMotion.
+					var mv: Dictionary = server.network_move(p["name"], msg)
+					var pos: Vector3 = mv["pos"]
+					_send(peer, {"type": "correct", "n": msg["n"], "ok": mv["ok"], "reason": mv["reason"],
+						"pos": [snappedf(pos.x, 0.001), snappedf(pos.y, 0.001), snappedf(pos.z, 0.001)]})
 
 
 func _names_in_use() -> Array:

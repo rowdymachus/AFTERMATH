@@ -112,7 +112,7 @@ func _run() -> void:
 	await _stand(main, Vector3(-4.2, 0, 0), Vector3(-6, 0.8, 0))
 	check(p.use()["ok"], "take axe from the rack")
 	check(_count(main, "axe_basic") == 1, "axe in pack")
-	check(p.use()["reason"] == "AlreadyOwned", "second axe refused")
+	check(p.use()["reason"] == "AlreadyClaimed", "second axe refused (one-time claim)")
 
 	# 2. harvest (4 chops, 0.9 s cooldown simulated by waiting)
 	await _stand(main, Vector3(20, 0, 0), Vector3(6, 1.5, 0))

@@ -19,7 +19,7 @@ const REASONS: Dictionary = {
 	"InventoryFull": "pack is full",
 	"NoTool": "you need an axe",
 	"Depleted": "only a stump left",
-	"AlreadyOwned": "you already have an axe",
+	"AlreadyClaimed": "you already took your starter axe",
 	"RecentViolation": "moved back, wait a moment",
 	"Flagged": "wait a moment",
 	"Grace": "getting ready...",

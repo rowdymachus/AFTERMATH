@@ -13,3 +13,8 @@ const RACK_POS := Vector3(-6, 0, 0)
 const NODES := {
 	"oak_1": {"type": "oak_tree", "position": TREE_POS},
 }
+
+## Tool givers the server registers: id -> position (the starter-axe rack)
+const GIVERS := {
+	"rack_1": RACK_POS,
+}

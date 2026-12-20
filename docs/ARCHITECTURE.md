@@ -83,7 +83,7 @@ Invariants for every action:
   every other refusal leaves the expected seq unchanged (P12).
 - Logging: refusals are counted by constant reason names (never packet text) and
   summarised at most once per 10 s per peer; floods disconnect (P13).
-- C2S: hello {name, key} · intent {seq, intent} · move {t, pos[3], on_floor} · bye.
+- C2S: hello {name, key} · intent {seq, intent} · ~~move {t, pos[3], on_floor}~~ move {n, dir[2], ms} (an input; changed 2026-12-20, see "Server-authoritative movement") · bye.
   S2C: welcome · result · world · inventory · correct · players · refuse.
 - Structure bounds before any field is read: depth <= 6, <= 32 entries per array/object,
   <= 128 characters per string or key (iterative check, P10).
@@ -184,7 +184,7 @@ If the save cannot be loaded the game does not start and writes nothing.
   client->server packet (the transport contract); channel 1 reserved for moves.
 - Each connection gets a fresh Protocol.PeerGuard; every packet goes through admit() in
   arrival order. Hello -> ServerMain.greet() (refuses ShuttingDown once stopping, and
-  NameInUse) -> welcome. Intents/moves from a welcomed peer are answered NotAvailable;
+  NameInUse) -> welcome. Intents/moves from a welcomed peer are answered NotAvailable *(as of step 1; since 2026-12-20 harvest/take_tool and move inputs are handled - see the later sections)*;
   nothing reaches GameSession over the network yet. A peer silent for 5 s is dropped
   (HelloTimeout). Every refusal is sent as {"type":"refuse","reason":<constant>} before
   the disconnect.
@@ -203,7 +203,7 @@ If the save cannot be loaded the game does not start and writes nothing.
   and ENetConnection gives per-channel control directly (channel 0 reliable+ordered for
   hello/intents, channel 1 reserved for unreliable moves). B05 keeps MultiplayerAPI out.
 - B06: server_net.gd has no reference to the session, store, request() or files; a move
-  or intent after welcome is answered NotAvailable (tested over the wire).
+  or intent after welcome is answered NotAvailable (tested over the wire). *(Updated 2026-12-20: B06 now checks the adapter only calls server.network_request( and server.network_move(; unapproved intents still NotAvailable via B08.)*
 - Real-process evidence: tests/net_handshake.sh (27 checks) with the hostile client
   tests/net_client_cli.gd. Not covered yet: ServerMain.request() over the network
   (intents are not routed at all in this step), packet loss/reorder (loopback only),
@@ -293,6 +293,46 @@ If the save cannot be loaded the game does not start and writes nothing.
   missing ids and other kinds refused, over-long id dropped at the edge, WrongSession,
   TooFar, NoTool, depletion, reconnect snapshot, graceful restart, kill -9 after a
   harvest keeps it. Unit B08 (gate). Not covered: Windows, packet loss, LAN.
+
+## Starter axe over the network: a durable one-time claim (owner approval 2026-12-20)
+
+- `take_tool` {giver_id: "rack_1", rid} is the second approved network intent
+  (`ServerMain.NETWORK_INTENTS == ["harvest", "take_tool"]`). The same gate applies: session
+  owner only, request-id ledger v2 (replays are answered from the record, never run twice).
+- The claim is `claims.starter_axe = true` in the PLAYER doc, written in the SAME commit as
+  the axe. Once claimed, a take is refused `AlreadyClaimed` forever, even if the axe is
+  later gone (there is no drop/trade/sell/destroy/inventory API over the network at all).
+- Invariant (checked in every commit): holding the starter axe implies the claim is
+  recorded. A commit that breaks it is refused `Invariant` and nothing is saved.
+- Migration: an older save that holds the axe but has no claim record is read as claimed
+  (`GameSession.normalize_claims`); odd claim values count as claimed (fail closed).
+- Evidence: unit G07/G22/G23; process `tests/net_axe.sh` (15 checks: take, AlreadyClaimed,
+  cross-connection replay, WrongSession, restart, cooldown path, TooFar, migration).
+
+## Server-authoritative movement over loopback (owner approval 2026-12-20)
+
+- Wire: `move {n, dir: [x, z], ms}` - an INPUT. `|dir| <= 1`, `1 <= ms <= 200`, `n >= 1`.
+  A move carrying `pos`/`position` is rejected at the protocol edge (`PositionNotAccepted`);
+  bad shapes are `BadMoveSeq` / `BadDir` / `BadMoveTime`. Teleporting is impossible by
+  construction: no position input exists.
+- `ServerMotion` (pure) integrates: walk speed 5 m/s; a time credit that refills at SERVER
+  time and is capped at 0.25 s, so any burst of inputs moves at most
+  `5 x (elapsed + 0.25)` metres. Velocity may change instantly within the speed cap (no
+  separate acceleration model; the cap is what bounds distance).
+- Order: `n` must increase per connection; old or repeated `n` -> `StaleMove`, nothing
+  moves. No credit -> `TooFast`. The move rate limit (30/s) and strikes still apply.
+- World: flat ground (y = 0); circles around the oak (0.6 m), saw (0.9 m) and rack (0.8 m)
+  plus a 0.4 m player radius cannot be entered; a +-30 m square bound.
+- Only the session owner moves (`WrongSession` otherwise). The reply is
+  `correct {n, ok, reason, pos}` with the server position.
+- Reconnect keeps the position (new `n` numbering, no banked credit). A server restart
+  starts at spawn: the position is not saved in this DEV slice.
+- Evidence: unit V01-V05 and the protocol P-tests; process `tests/net_move.sh` (15 checks,
+  including the real loop spawn -> rack -> take axe -> oak -> harvest with inputs only,
+  a 40-input speed hack, a position-carrying packet, stale n, reconnect, restart, collider
+  and bound).
+- NOT done: client-side prediction/reconciliation in the playable scene; the G2 scene
+  still moves locally. Only the separate-process test client drives server movement.
 
 ## Stop-request replacement races (closed 2026-12-20)
 

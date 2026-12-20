@@ -35,12 +35,14 @@ extends Node
 var world_dir := ""
 var store: SplitSaveStore
 var session: GameSession
-var _player_pos := Vector3.ZERO
+var _motion := {}            ## ServerMotion state: the server-held player position
 ## The one player session this world has; bound to the first welcomed name, freed when
 ## that peer leaves. Other welcomed peers may connect but their intents are refused.
 var _session_owner := ""
+## Network movement: inputs only, server-integrated (ServerMotion, approval 2026-12-20).
 ## Network intents allowed so far (owner approval 2026-12-20: harvest only).
-const NETWORK_INTENTS := ["harvest"]
+## harvest (2026-12-20 approval 1), take_tool = the starter axe only (2026-12-20 approval 2)
+const NETWORK_INTENTS := ["harvest", "take_tool"]
 var _deadline := -1.0
 var _stop_file := ""
 var _heartbeat_left := SplitSaveStore.LOCK_HEARTBEAT_SECONDS
@@ -174,18 +176,21 @@ func _ready() -> void:
 	# The server's own world: the shared slice layout (never taken from a client).
 	for id in HeartlandLayout.NODES:
 		session.register_node(id, HeartlandLayout.NODES[id]["type"], HeartlandLayout.NODES[id]["position"])
+	for gid in HeartlandLayout.GIVERS:
+		session.register_giver(gid, HeartlandLayout.GIVERS[gid])
 	session.register_spawn(HeartlandLayout.SPAWN)
 	# Server-held player position. Movement over the network is NOT approved, so the
 	# player stays where the server put them (spawn). Clients cannot change it.
-	_player_pos = HeartlandLayout.SPAWN
+	var start_pos := HeartlandLayout.SPAWN
 	if a["test_player_pos"] != "": # DEV/test fixture only: a server-side position
 		var parts: PackedStringArray = a["test_player_pos"].split(",")
 		if parts.size() != 3:
 			store.release_lock()
 			_exit(4, "--test-player-pos must be x,y,z")
 			return
-		_player_pos = Vector3(parts[0].to_float(), parts[1].to_float(), parts[2].to_float())
-	session.player_position_provider = func() -> Vector3: return _player_pos
+		start_pos = Vector3(parts[0].to_float(), parts[1].to_float(), parts[2].to_float())
+	_motion = ServerMotion.new_state(start_pos, _now())
+	session.player_position_provider = func() -> Vector3: return _motion["pos"]
 	if a["test_give_tool"] != "": # DEV/test fixture only (taking a tool is not a network action yet)
 		if not ItemConfig.ITEMS.has(a["test_give_tool"]):
 			store.release_lock()
@@ -193,6 +198,7 @@ func _ready() -> void:
 			return
 		if InventoryRules.count(session.save["inventory"], a["test_give_tool"]) == 0:
 			InventoryRules.add(session.save["inventory"], a["test_give_tool"], 1)
+			GameSession.normalize_claims(session.save)   # a held starter axe is always a recorded claim
 			session.dirty = true
 	if a["test_add_planks"] > 0: # test-only: a change that only the final save can persist
 		InventoryRules.add(session.save["inventory"], "plank", a["test_add_planks"])
@@ -302,8 +308,9 @@ func network_request(peer_name: String, intent: Variant) -> Dictionary:
 		r["saved"] = saved["ok"]
 		if not saved["ok"]:
 			print("[server] save after %s failed: %s (kept in memory, final save retries)" % [intent["kind"], saved["reason"]])
-	print("[server] %s by %s: ok=%s %s remaining=%s wood=%d" % [intent["kind"], peer_name, r["ok"], r["reason"],
-		str(r.get("remaining", "-")), InventoryRules.count(session.save["inventory"], "wood")])
+	print("[server] %s by %s: ok=%s %s remaining=%s wood=%d axe=%d" % [intent["kind"], peer_name, r["ok"], r["reason"],
+		str(r.get("remaining", "-")), InventoryRules.count(session.save["inventory"], "wood"),
+		InventoryRules.count(session.save["inventory"], ResourceConfig.STARTER_TOOL)])
 	return r
 
 
@@ -315,7 +322,23 @@ func snapshot_for(peer_name: String) -> Dictionary:
 	var nodes := {}
 	for id in HeartlandLayout.NODES:
 		nodes[id] = session.node_remaining(id)
-	return {"wood": InventoryRules.count(session.save["inventory"], "wood"), "nodes": nodes}
+	return {"wood": InventoryRules.count(session.save["inventory"], "wood"), "nodes": nodes,
+		"axe": InventoryRules.count(session.save["inventory"], ResourceConfig.STARTER_TOOL),
+		"pos": [_motion["pos"].x, _motion["pos"].y, _motion["pos"].z]}
+
+
+func _now() -> float:
+	return Time.get_ticks_msec() / 1000.0
+
+
+## A movement INPUT from a welcomed peer (owner approval 2026-12-20). Only the session
+## owner moves; the server integrates (ServerMotion) and answers with ITS position.
+func network_move(peer_name: String, msg: Dictionary) -> Dictionary:
+	if _stopping or session == null:
+		return {"ok": false, "reason": "ShuttingDown", "pos": _motion.get("pos", Vector3.ZERO)}
+	if _session_owner == "" or peer_name != _session_owner:
+		return {"ok": false, "reason": "WrongSession", "pos": _motion["pos"]}
+	return ServerMotion.step(_motion, msg["n"], msg["dir"], msg["ms"], _now())
 
 
 func peer_left(peer_name: String) -> void:
@@ -367,6 +390,7 @@ func greet(player_name: String, in_use: Array) -> Dictionary:
 		_session_owner = player_name
 	var out := {"ok": true, "reason": "", "owner": player_name == _session_owner}
 	if out["owner"]:
+		ServerMotion.reconnect(_motion, _now())
 		# a fresh request-id epoch, saved BEFORE the client can use it
 		var e := RequestLedger.issue_epoch(session.save)
 		var saved := store.save(session.save)

@@ -3,9 +3,9 @@
 # processes (owner approval 2026-12-20). The server decides everything; the harness reads
 # the saved files afterwards as the trusted observer (clients never touch them).
 # Usage: tests/net_harvest.sh <godot binary>       (Linux/macOS shell)
-# DEV/test fixtures used on the SERVER only: --test-give-tool axe_basic (taking a tool is
-# not a network action yet) and --test-player-pos (movement over the network is not
-# approved, so the server-held position is set by the test, never by a client).
+# DEV/test fixtures used on the SERVER only: --test-give-tool axe_basic and --test-player-pos,
+# so these cases stay focused on harvest. Taking the axe and walking over the network are
+# tested for real in net_axe.sh and net_move.sh (the "loop" case does the whole path).
 set -u
 GODOT="$1"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -69,19 +69,19 @@ W="$DIR/w4"; start "$W" $((P+3)) --test-give-tool axe_basic --test-player-pos $N
 expect "4 harvests 1 s apart, the 5th: Depleted" "$(t harvest_deplete $((P+3)) rowdy)" "results=ok3,ok2,ok1,ok0,Depleted "
 [ "$(wood "$W")" = "8" ] && [ "$(left "$W")" = "0" ] && ok "8 wood saved, oak_1 at 0" || bad "deplete files: wood=$(wood "$W") left=$(left "$W")"
 # 8. disconnect / reconnect: the welcome shows what really happened; a new request works
-expect "reconnect: the welcome reports the saved state (8 wood, oak_1 = 0)" "$(t watch $((P+3)) rowdy)" 'you=\{"nodes":\{"oak_1":0(\.0)?\},"wood":8(\.0)?\}'
+expect "reconnect: the welcome reports the saved state (8 wood, oak_1 = 0)" "$(t watch $((P+3)) rowdy)" '"nodes":\{"oak_1":0(\.0)?\},"pos":.*"wood":8(\.0)?\}'
 stop "$W"
 # 9. server restart: graceful stop -> restart -> same world, same state
 start "$W" $((P+3)) --test-player-pos $NEAR
 grep -q "source=files" "$W.log" && ok "restart reopened the same world (source=files)" || bad "restart: $(cat "$W.log")"
-expect "after restart: still 8 wood and a stump; harvest refused Depleted" "$(t watch_then_harvest $((P+3)) rowdy)" 'results=Depleted .*you=\{"nodes":\{"oak_1":0(\.0)?\},"wood":8(\.0)?\}'
+expect "after restart: still 8 wood and a stump; harvest refused Depleted" "$(t watch_then_harvest $((P+3)) rowdy)" 'results=Depleted .*"nodes":\{"oak_1":0(\.0)?\},"pos":.*"wood":8(\.0)?\}'
 stop "$W"
 # 10. crash right after a harvest: the reply was only sent after the save
 W="$DIR/w5"; start "$W" $((P+4)) --test-give-tool axe_basic --test-player-pos $NEAR
 expect "harvest before the crash: ok" "$(t harvest $((P+4)) rowdy)" "results=ok3 "
 kill -9 "$(cat "$W.pid")"; wait "$(cat "$W.pid")" 2>/dev/null
 start "$W" $((P+4)) --test-player-pos $NEAR
-expect "after kill -9 and restart the harvest is still there (2 wood, 3 left)" "$(t watch $((P+4)) rowdy)" 'you=\{"nodes":\{"oak_1":3(\.0)?\},"wood":2(\.0)?\}'
+expect "after kill -9 and restart the harvest is still there (2 wood, 3 left)" "$(t watch $((P+4)) rowdy)" '"nodes":\{"oak_1":3(\.0)?\},"pos":.*"wood":2(\.0)?\}'
 stop "$W"
 
 # 11. lost reply -> reconnect -> retry with the SAME request id: executed once

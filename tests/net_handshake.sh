@@ -11,8 +11,10 @@ PORT=$(( 24000 + RANDOM % 1000 ))
 fail=0
 ok()  { echo "  PASS $1"; }
 bad() { echo "  FAIL $1"; fail=1; }
-# world content hash, ignoring world.lock (its heartbeat is rewritten by the server)
-tree_hash() { (cd "$1" 2>/dev/null && find . -path ./world.lock -prune -o -print0 | sort -z | xargs -0 -I{} sh -c 'if [ -f "{}" ]; then echo "{} $(sha256sum < "{}")"; else echo "{} dir"; fi') | sha256sum; }
+# world content hash, ignoring world.lock (heartbeat) and the player doc, which a welcome
+# legitimately rewrites (a fresh request-id epoch, ledger v2; checked separately below), and
+# the .bak copies that any save leaves (world.json itself must stay byte-identical).
+tree_hash() { (cd "$1" 2>/dev/null && find . -path ./world.lock -prune -o -name 'player_local.json*' -prune -o -name '*.bak' -prune -o -print0 | sort -z | xargs -0 -I{} sh -c 'if [ -f "{}" ]; then echo "{} $(sha256sum < "{}")"; else echo "{} dir"; fi') | sha256sum; }
 waitfor() { for i in $(seq 1 150); do grep -q "$2" "$1" && return 0; sleep 0.1; done; return 1; }
 srv() { "$GODOT" --headless --path "$ROOT" -- --server "$@" 2>&1; }
 cli() { "$GODOT" --headless --path "$ROOT" -- --client "$@" 2>&1; }
@@ -24,7 +26,7 @@ expect() { # name, line, pattern
 srv --world "$W" --port $PORT --seed-planks 4 > "$DIR/s1.txt" &
 S1=$!
 waitfor "$DIR/s1.txt" "\[server\] ready" && ok "server listening on 127.0.0.1:$PORT" || bad "server start: $(cat "$DIR/s1.txt")"
-before=$(tree_hash "$W"); lock_before=$(cat "$W/world.lock/owner.json" | grep -o '"pid":[0-9]*')
+before=$(tree_hash "$W"); cp "$W/player_local.json" "$DIR/player_before.json" 2>/dev/null; lock_before=$(cat "$W/world.lock/owner.json" | grep -o '"pid":[0-9]*')
 
 # 1. the real client process: connect, hello, welcome, bye
 c=$(cli --port $PORT --name rowdy --quit-after-welcome); cc=$?
@@ -39,7 +41,7 @@ expect "duplicate hello: exactly one welcome, connection kept" "$(t duphello $PO
 expect "message before hello: refused NoHello, disconnected" "$(t nohello $PORT)" "welcome=0 refuse=NoHello .*disconnected=true"
 expect "silent peer: refused HelloTimeout, disconnected" "$(t silent $PORT)" "welcome=0 refuse=HelloTimeout .*disconnected=true"
 expect "intent after welcome: NotAvailable (twice, 2nd replayed), no gameplay" "$(t intent $PORT i1)" "welcome=1 refuse= results=NotAvailable,NotAvailable disconnected=false"
-expect "move after welcome: refused NotAvailable, connection kept, no gameplay" "$(t move $PORT mv1)" "welcome=1 refuse=NotAvailable results= disconnected=false"
+expect "move input after welcome: answered with the server position (correct), connection kept" "$(t move $PORT mv1)" "welcome=1 refuse= results= disconnected=false .*corrects=ok pos=0.50,-2.00"
 expect "reconnect isolation: 15 bad, leave, 10 bad + hello -> welcomed (fresh guard)" "$(t reconnect $PORT r1)" "welcome=1 .*disconnected=false"
 
 # 3. peer lifecycle: two live peers; a name already in use is refused; leaving frees it
@@ -56,7 +58,20 @@ maxper=$(grep -o "^\[net\] peer [0-9]*" "$DIR/s1.txt" | sort | uniq -c | sort -r
 [ "${maxper:-99}" -le 5 ] && ok "at most $maxper log lines for any one peer (connected/welcomed/refused/closed)" || bad "a peer produced $maxper lines"
 
 # 5. the server alone owns the store; client processes changed nothing in the world
-[ "$before" = "$(tree_hash "$W")" ] && ok "world tree byte-identical after all client activity" || bad "world changed during handshakes"
+[ "$before" = "$(tree_hash "$W")" ] && ok "world tree byte-identical after all client activity (player doc checked below)" || bad "world changed during handshakes"
+# the player doc may differ ONLY in applied_requests (welcome epochs); nothing else changed
+python3 - "$DIR/player_before.json" "$W/player_local.json" <<'PY' && ok "player doc: only request-id epochs changed (no inventory/claim/position change)" || bad "player doc changed beyond the epoch ledger"
+import json, sys
+def load(p):
+    try:
+        d = json.load(open(p))
+    except FileNotFoundError:
+        d = {}
+    d.pop("applied_requests", None)
+    return d
+a, b = load(sys.argv[1]), load(sys.argv[2])
+sys.exit(0 if a == b else 1)
+PY
 [ "$lock_before" = "$(cat "$W/world.lock/owner.json" | grep -o '"pid":[0-9]*')" ] && ok "world.lock still names the server process" || bad "lock owner changed"
 ls "$ROOT" | grep -q "^world" && bad "a client created world files in the project" || ok "no world files created in the project"
 

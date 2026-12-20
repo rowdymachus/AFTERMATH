@@ -1,0 +1,32 @@
+  PASS server opened a new world and seeded it
+  PASS world files written by the server
+  PASS world.lock names the server process
+  PASS client started (role=client)
+  PASS client startup left the world tree byte-identical
+  PASS client created no world files anywhere in the project
+  PASS second server refused (exit 2): [server] exit 2: world is owned by another process (LockedByOther/Alive)
+  PASS refused server changed nothing
+  PASS orderly shutdown, exit 0
+  PASS no lock left after shutdown
+  PASS restart loaded the saved world (8 planks, generation 2)
+  PASS graceful stop saved the change, consumed the stop file, exit 0
+  PASS the change survived the restart (8 + 3 planks)
+Terminated
+  PASS SIGTERM: no final save, lock left (crash path, documented)
+  PASS after SIGTERM the next server loads the last SAVED state (11, not 16)
+tests/server_boundary.sh: line 12: 12773 Killed                  "$GODOT" --headless --path "$ROOT" -- "$@" 2>&1
+  PASS killed server left its lock behind
+  PASS next server took over the dead lock and loaded the world
+  PASS relative --world refused (exit 4)
+  PASS pre-existing stop file: start refused (exit 6), file kept, world untouched
+  PASS pre-existing stop DIRECTORY: refused (exit 6), left in place
+  PASS pre-existing stop SYMLINK: refused (exit 6), link and target untouched
+  PASS traversal/relative/inside-world/elsewhere stop paths refused (exit 6), world untouched
+  PASS stop created during start-up: honoured after load, consumed, exit 0
+  PASS repeated stop requests: one final save, exit 0
+  PASS symlink request: stopped, link removed, target intact
+  PASS mode-000 stop file: stopped, removed, exit 0 (note: run as root)
+  PASS NON-EMPTY directory request: exit 7 (incomplete), lock released, directory kept
+  PASS next start refuses while that request is still there (exit 6)
+  PASS after clearing it the world starts normally (12 planks: nothing lost)
+SERVER BOUNDARY: PASS
