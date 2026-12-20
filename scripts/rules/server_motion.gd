@@ -25,6 +25,7 @@ const WALK_SPEED := 5.0
 const MAX_CREDIT := 0.25        ## seconds of movement that can be banked
 const BOUND := 30.0
 const PLAYER_RADIUS := 0.4
+const MAX_SUBSTEP := 0.25       ## metres; must stay below the smallest collider radius + PLAYER_RADIUS
 
 
 ## Fixtures the player cannot walk into: [center (x, z), radius].
@@ -67,14 +68,24 @@ static func step(state: Dictionary, n: int, dir: Vector2, ms: int, now: float) -
 	state["credit"] = float(state["credit"]) - dt
 	var from: Vector3 = state["pos"]
 	var d := dir.normalized() * minf(dir.length(), 1.0) if dir.length() > 0.0 else Vector2.ZERO
-	var p := Vector2(from.x, from.z) + d * WALK_SPEED * dt
-	p.x = clampf(p.x, -BOUND, BOUND)
-	p.y = clampf(p.y, -BOUND, BOUND)
-	for c in colliders():
-		var min_d: float = c[1] + PLAYER_RADIUS
-		var off: Vector2 = p - c[0]
-		if off.length() < min_d:
-			p = c[0] + (off.normalized() if off.length() > 0.0001 else Vector2(1, 0)) * min_d
+	var total := d * WALK_SPEED * dt
+	# Sub-steps no longer than MAX_SUBSTEP (< the smallest collider radius + player radius),
+	# each resolved against the colliders, so a step can never end past a collider's centre
+	# and be pushed out the far side (tunnelling; found in review 2026-12-20).
+	var steps := maxi(1, ceili(total.length() / MAX_SUBSTEP))
+	var p := Vector2(from.x, from.z)
+	for i in steps:
+		var prev := p
+		p += total / steps
+		p.x = clampf(p.x, -BOUND, BOUND)
+		p.y = clampf(p.y, -BOUND, BOUND)
+		for c in colliders():
+			var min_d: float = c[1] + PLAYER_RADIUS
+			var off: Vector2 = p - c[0]
+			if off.length() < min_d:
+				var back: Vector2 = prev - c[0]
+				var nrm: Vector2 = off.normalized() if off.length() > 0.0001 else (back.normalized() if back.length() > 0.0001 else Vector2(1, 0))
+				p = c[0] + nrm * min_d
 	state["pos"] = Vector3(p.x, 0.0, p.y)
 	out["ok"] = true
 	out["pos"] = state["pos"]

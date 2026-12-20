@@ -81,3 +81,70 @@ func test_v05_reconnect_keeps_position_resets_numbering_and_credit() -> bool:
 	check(not r["ok"] and r["reason"] == "TooFast", "no banked credit right after a reconnect: %s" % str(r))
 	check(ServerMotion.step(st, 2, Vector2(1, 0), 100, 50.1)["ok"], "n starts again at 1 on a new connection")
 	return true
+
+
+func _walk(st: Dictionary, dir: Vector2, inputs: int, ms: int, t0: float) -> float:
+	var t := t0
+	for i in inputs:
+		t += ms / 1000.0
+		ServerMotion.step(st, int(st["last_n"]) + 1, dir, ms, t)
+	return t
+
+
+func test_v06_max_length_steps_never_tunnel_through_any_collider() -> bool:
+	for c in ServerMotion.colliders():
+		check(ServerMotion.MAX_SUBSTEP < c[1] + ServerMotion.PLAYER_RADIUS, "sub-step must be shorter than every collider's blocking radius")
+	# every collider, approached from 16 directions, starting exactly on its rim, with the
+	# largest legal step (200 ms = 1 m): the player must never end up on the far side
+	for c in ServerMotion.colliders():
+		var centre: Vector2 = c[0]
+		var rim: float = c[1] + ServerMotion.PLAYER_RADIUS
+		for k in 16:
+			var a := TAU * k / 16.0
+			var away := Vector2(cos(a), sin(a))
+			var start := centre + away * (rim + 0.0001)
+			var st := ServerMotion.new_state(Vector3(start.x, 0, start.y), 0.0)
+			_walk(st, -away, 10, 200, 0.0)              # push straight through, 2 s
+			var p := Vector2(st["pos"].x, st["pos"].z)
+			check((p - centre).dot(away) > 0.0, "collider %s dir %d: crossed to the far side, at %s" % [str(centre), k, str(p)])
+			check(p.distance_to(centre) >= rim - 0.001, "collider %s dir %d: inside, %.3f" % [str(centre), k, p.distance_to(centre)])
+	return true
+
+
+func test_v07_zero_diagonal_and_clock_edges() -> bool:
+	var st := ServerMotion.new_state(Vector3(0, 0, -2), 0.0)
+	var r := ServerMotion.step(st, 1, Vector2.ZERO, 100, 0.2)
+	check(r["ok"] and r["moved"] == 0.0, "zero input: accepted, no motion: %s" % str(r))
+	# a diagonal at full length moves no faster than straight
+	var d := ServerMotion.new_state(Vector3(-20, 0, -20), 0.0)
+	_walk(d, Vector2(1, 1).normalized(), 10, 100, 0.0)
+	var dist := Vector3(-20, 0, -20).distance_to(d["pos"])
+	check(absf(dist - 5.0) < 0.05, "1 s diagonal = 5 m, got %.3f" % dist)
+	# the server clock going backwards (hitch/anomaly) gives no credit
+	var b := ServerMotion.new_state(Vector3(-20, 0, 0), 100.0)
+	var rb := ServerMotion.step(b, 1, Vector2(1, 0), 200, 50.0)
+	check(not rb["ok"] and rb["reason"] == "TooFast", "clock went back: no credit: %s" % str(rb))
+	# client ms never mints time: 200 ms claimed, 10 ms elapsed -> 0.05 m
+	var m := ServerMotion.new_state(Vector3(-20, 0, 0), 0.0)
+	ServerMotion.step(m, 1, Vector2(1, 0), 200, 0.01)
+	check(absf(m["pos"].x + 20.0 - 0.05) < 0.001, "only server time counts: moved %.4f" % (m["pos"].x + 20.0))
+	# a server hitch (10 s stall) banks at most MAX_CREDIT
+	var h := ServerMotion.new_state(Vector3(-20, 0, 0), 0.0)
+	for n in range(1, 20):
+		ServerMotion.step(h, n, Vector2(1, 0), 200, 10.0)
+	check(h["pos"].x + 20.0 <= ServerMotion.WALK_SPEED * ServerMotion.MAX_CREDIT + 0.001, "hitch: %.3f" % (h["pos"].x + 20.0))
+	# out-of-range inputs are refused even if the protocol were bypassed
+	for bad in [[Vector2(1, 0), -5], [Vector2(1, 0), 2147483647], [Vector2(-1.5, 0), 100]]:
+		var rr := ServerMotion.step(h, 99, bad[0], bad[1], 11.0)
+		check(not rr["ok"] and rr["reason"] == "BadMove", str(bad))
+		h["last_n"] = 98
+	return true
+
+
+func test_v08_boundary_contact_on_every_side() -> bool:
+	var B := ServerMotion.BOUND
+	for dir in [Vector2(1, 0), Vector2(-1, 0), Vector2(0, 1), Vector2(0, -1), Vector2(1, 1).normalized()]:
+		var st := ServerMotion.new_state(Vector3(dir.x * (B - 0.5), 0, dir.y * (B - 0.5)), 0.0)
+		_walk(st, dir, 20, 200, 0.0)
+		check(absf(st["pos"].x) <= B + 0.0001 and absf(st["pos"].z) <= B + 0.0001, "bound %s: %s" % [str(dir), str(st["pos"])])
+	return true

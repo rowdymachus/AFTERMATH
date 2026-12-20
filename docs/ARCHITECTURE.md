@@ -283,8 +283,15 @@ If the save cannot be loaded the game does not start and writes nothing.
   change. Refusals are not recorded: the same id retried later is re-evaluated (may
   succeed once, then replays); a new action needs a new n. Guarantee, stated precisely:
   exactly-once for ids inside the horizon; ids outside it are refused.
-  Known edge: a CORRUPT ledger is reset to next_epoch=1 (logged); an old client still
-  holding a pre-corruption epoch could then collide. DEV-only risk, documented.
+  ~~Known edge: a CORRUPT ledger is reset to next_epoch=1 (logged); an old client still
+  holding a pre-corruption epoch could then collide. DEV-only risk, documented.~~
+  Closed 2026-12-20d: a damaged or v1 ledger is replaced by an empty one whose epochs start
+  at a millisecond-clock base (ids up to 15 digits), above every epoch issued before, so
+  a pre-reset id answers RequestExpired however many reconnects follow (unit L08, which
+  also covers a second reset). Epoch lifecycle: issued in the welcome and saved first;
+  retained for the last 16; an id of a retired or never-retained epoch below next_epoch
+  -> RequestExpired; at or above next_epoch -> BadRequestId; neither ever executes.
+  Process evidence: net_harvest "old request id after 17 newer epochs" + "after a restart".
 - Competing requests for the last unit (single owner, arrival order - NOT multi-player
   fairness): the single-threaded session decides strictly in order; one wins, the other gets a deterministic refusal (Cooldown at the same instant,
   Depleted later); a replay of the winner's rid returns its recorded result.
@@ -327,12 +334,39 @@ If the save cannot be loaded the game does not start and writes nothing.
   `correct {n, ok, reason, pos}` with the server position.
 - Reconnect keeps the position (new `n` numbering, no banked credit). A server restart
   starts at spawn: the position is not saved in this DEV slice.
-- Evidence: unit V01-V05 and the protocol P-tests; process `tests/net_move.sh` (15 checks,
+- Evidence: unit V01-V05 and the protocol P-tests; process `tests/net_move.sh` (~~15~~ 16 checks as of 2026-12-20d,
   including the real loop spawn -> rack -> take axe -> oak -> harvest with inputs only,
   a 40-input speed hack, a position-carrying packet, stale n, reconnect, restart, collider
   and bound).
+- Tunnelling (fixed 2026-12-20d after review): a 200 ms input moves up to 1.0 m, which
+  equals the oak's blocking radius (0.6 + 0.4), so a step ending at or past a centre was
+  pushed out the far side. Each step is now split into sub-steps of <= 0.25 m
+  (`MAX_SUBSTEP`, asserted below every collider's blocking radius), each resolved.
+  Unit V06 (every collider x 16 directions from the rim at max step), V07 (zero and
+  diagonal input, clock going backwards, ms cannot mint time, a 10 s hitch, out-of-range
+  inputs), V08 (bound contact on every side). Scope stays flat ground: no slopes, jumping,
+  vertical motion, moving obstacles, multi-peer fairness.
 - NOT done: client-side prediction/reconciliation in the playable scene; the G2 scene
   still moves locally. Only the separate-process test client drives server movement.
+
+## Native stop helper `tools/stopctl` (workstream 3; built 2026-12-20d, NOT yet wired in)
+
+- C, POSIX only (`tools/stopctl/build.sh`; build output git-ignored). Ops: probe,
+  request, consume, check. The caller gives only the world directory; the entry name
+  `<world>.stop` is derived inside. The world must be a real directory (not a link)
+  holding `world.json` or `world.lock`.
+- Every component from `/` is opened with openat(O_NOFOLLOW|O_DIRECTORY); a symlink is
+  refused. Entry operations are fd-relative to the pinned parent (mkdirat create-only;
+  fstatat no-follow; unlinkat). consume removes only an empty dir or regular file owned by
+  this uid, or a symlink itself (never its target); fifo/socket/device refused.
+- Parent replacement after pinning is DETECTED (re-walk + dev/inode compare ->
+  ParentChanged), not prevented: the operation happened in the pinned original directory.
+- Platforms without these primitives: the file refuses to compile (no fallback). Windows
+  has no build; it must be treated as unsupported (fail closed) when wired in.
+- Evidence (native helper class, standalone): tests/stopctl.sh, 35 checks as root and 34
+  as an unprivileged user (one root-only ownership case), including three races
+  (parent flip x400, entry flip x400, concurrent requesters x50). Planted bugs caught.
+- The Godot stop path does NOT use it yet, so the stop path is still NOT race-free.
 
 ## Stop-request replacement races (closed 2026-12-20)
 

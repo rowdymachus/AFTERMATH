@@ -31,7 +31,8 @@ const FIELD := "applied_requests"
 const VERSION := 2
 const MAX_EPOCHS := 16
 const MAX_RESULTS := 64
-const MAX_INT := 999_999_999
+const MAX_INT := 999_999_999_999_999   ## 15 digits; ids stay far under the 128-char limit
+const MAX_DIGITS := 15
 
 
 static func _empty() -> Dictionary:
@@ -61,13 +62,13 @@ static func issue_epoch(save: Dictionary) -> int:
 
 ## "<epoch>:<n>" -> {"e", "n"} or {} when malformed.
 static func parse(rid: Variant) -> Dictionary:
-	if typeof(rid) != TYPE_STRING or rid.length() > 21:
+	if typeof(rid) != TYPE_STRING or rid.length() > 2 * MAX_DIGITS + 1:
 		return {}
 	var parts: PackedStringArray = rid.split(":")
 	if parts.size() != 2:
 		return {}
 	for p in parts:
-		if p.is_empty() or p.length() > 9 or not p.is_valid_int() or p.begins_with("0") or p.begins_with("-") or p.begins_with("+"):
+		if p.is_empty() or p.length() > MAX_DIGITS or not p.is_valid_int() or p.begins_with("0") or p.begins_with("-") or p.begins_with("+"):
 			return {}
 	return {"e": parts[0].to_int(), "n": parts[1].to_int()}
 
@@ -105,7 +106,7 @@ static func record(save: Dictionary, rid: String, result: Dictionary, now: int) 
 
 ## Load-time repair. Anything malformed is replaced by an EMPTY ledger whose next_epoch is
 ## kept if readable (so no epoch is ever reissued). Returns a note, "" when fine.
-static func sanitize(save: Dictionary) -> String:
+static func sanitize(save: Dictionary, now_ms: int = -1) -> String:
 	var led: Variant = save.get(FIELD)
 	if led == null:
 		save[FIELD] = _empty()
@@ -121,7 +122,15 @@ static func sanitize(save: Dictionary) -> String:
 				bad += 1
 		led["next_epoch"] = int(led["next_epoch"])
 		return "" if bad == 0 else "dropped %d malformed request-ledger epochs (their old retries now answer RequestExpired)" % bad
-	# older (v1, rid->result) or garbage: start a fresh v2 ledger. Old ids become unknown
-	# epochs (>= next_epoch is impossible), so any old retry is BadRequestId, never executed.
-	save[FIELD] = _empty()
+	# older (v1, rid->result) or garbage: start a fresh v2 ledger. Its epochs must never
+	# reuse a number issued before the damage (an old delayed id would then run as NEW), so
+	# the new range starts at a millisecond clock base, above every epoch issued before
+	# (epochs grow by one per welcome; earlier ranges began at 1 or an earlier base). Old
+	# ids below the base answer RequestExpired; nothing old is ever executed.
+	if now_ms < 0:
+		now_ms = int(Time.get_unix_time_from_system() * 1000.0)
+	var fresh := _empty()
+	fresh["next_epoch"] = clampi(now_ms, 1, MAX_INT / 2)
+	fresh["reset_base"] = fresh["next_epoch"]
+	save[FIELD] = fresh
 	return "request ledger was not v%d; replaced by an empty one (old request ids are refused, never executed)" % VERSION

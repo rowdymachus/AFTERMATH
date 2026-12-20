@@ -13,7 +13,7 @@ func test_l01_request_id_format() -> bool:
 	for good in ["1:1", "12:345", "999999999:999999999"]:
 		check(not RequestLedger.parse(good).is_empty(), "accepted: %s" % good)
 	for bad in [null, 5, "", "1", "1:", ":1", "0:1", "1:0", "01:1", "1:01", "-1:1", "+1:1", "1:1:1", "a:1",
-			"1:1 ", "1234567890:1", "0123456789abcdef0123456789abcdef", "../1:1"]:
+			"1:1 ", "1234567890123456:1", "0123456789abcdef0123456789abcdef", "../1:1"]:
 		var p := RequestLedger.parse(bad)
 		check(p.is_empty() or p["e"] < 1 or p["n"] < 1, "refused: %s" % str(bad))
 	return true
@@ -90,6 +90,32 @@ func test_l06_sanitize_keeps_next_epoch_and_refuses_old_formats() -> bool:
 	s[RequestLedger.FIELD]["epochs"]["99"] = {"floor": 0, "results": {}}   # never issued
 	check(RequestLedger.sanitize(s).begins_with("dropped 2"), "bad epochs dropped")
 	check_eq(int(s[RequestLedger.FIELD]["next_epoch"]), 6, "next_epoch kept, so no epoch is ever reissued:")
+	return true
+
+
+func test_l08_a_reset_ledger_never_reissues_an_old_epoch() -> bool:
+	# Review 2026-12-20: an id from before a ledger reset must never run as new, however
+	# many reconnects happen after the reset.
+	var s := _save()
+	for i in 5:
+		RequestLedger.issue_epoch(s)
+	var old_rid := "5:1"
+	RequestLedger.record(s, old_rid, {"ok": true}, 0)
+	s[RequestLedger.FIELD]["next_epoch"] = "garbage"            # damaged
+	check(RequestLedger.sanitize(s, 1_797_773_460_000) != "", "damaged ledger replaced with a note")
+	for i in 40:                                                  # many reconnects later
+		RequestLedger.issue_epoch(s)
+	check_eq(RequestLedger.check(s, old_rid)["state"], "expired", "pre-reset id is refused, never new:")
+	check_eq(RequestLedger.check(s, "1:1")["state"], "expired", "any small epoch:")
+	var e := RequestLedger.issue_epoch(s)
+	check(e > 1_797_773_460_000, "new epochs start above the reset base")
+	var rid := "%d:1" % e
+	check_eq(RequestLedger.check(s, rid)["state"], "new", "a 13-digit id parses and works:")
+	check(rid.length() < Protocol.MAX_STRING, "id stays under the protocol string limit")
+	# a second reset later still lands above everything issued since the first
+	s[RequestLedger.FIELD]["v"] = 1
+	RequestLedger.sanitize(s, 1_797_773_470_000)
+	check_eq(RequestLedger.check(s, rid)["state"], "expired", "id from between the two resets refused:")
 	return true
 
 

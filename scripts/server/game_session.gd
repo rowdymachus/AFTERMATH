@@ -74,8 +74,11 @@ static func normalize_claims(data: Dictionary) -> String:
 	var notes: Array[String] = []
 	if typeof(data.get(CLAIMS)) != TYPE_DICTIONARY:
 		if data.has(CLAIMS):
-			notes.append("claims was not a dictionary; rebuilt")
-		data[CLAIMS] = {}
+			# a damaged record must never reset the one-time claim: fail closed (claimed)
+			data[CLAIMS] = {STARTER_CLAIM: true}
+			notes.append("claims record was damaged; kept as claimed")
+		else:
+			data[CLAIMS] = {}
 	var c: Dictionary = data[CLAIMS]
 	if c.has(STARTER_CLAIM) and not _is_true(c[STARTER_CLAIM]):
 		c[STARTER_CLAIM] = true        # any odd value is read as "claimed" (fail closed)

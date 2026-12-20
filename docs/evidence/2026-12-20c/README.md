@@ -9,10 +9,10 @@ Windows/macOS run, no owner-PC run, no native helper (not built yet).
 | cli (unit) | 172 passed, 0 failed (13 files) |
 | slice | 79 passed, 0 failed |
 | startup (--quit-after 120) | exit 0, no errors |
-| net_handshake | 29 PASS |
-| net_harvest | 40 PASS |
+| net_handshake | ~~29 PASS~~ 28 checks PASS (corrected 2026-12-20d: 29 counted the suite's footer line) |
+| net_harvest | ~~40 PASS~~ 39 checks PASS (corrected, same reason) |
 | net_axe (new) | 15 PASS |
-| net_move (new) | 15 PASS |
+| net_move (new) | ~~15 PASS~~ 14 checks PASS (corrected, same reason) |
 | server_boundary | 29 PASS |
 | lifecycle | 13 PASS |
 | stop_race | 7 PASS (still NOT race-free; see ARCHITECTURE) |

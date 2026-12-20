@@ -68,6 +68,9 @@ stop "$W"; wait $H
 start "$W" $((P+2))
 YP=$(youpos "$(t watch $((P+2)) rowdy)")
 near "$YP" "0,0,-2" 0.001 && ok "after a server restart: spawn (0,0,-2)" || bad "restart position: $YP"
+# restart-to-spawn grants nothing: the oak and the rack are out of reach again
+expect "after restart, harvest from spawn: TooFar" "$(t harvest $((P+2)) rowdy)" "results=TooFar "
+expect "after restart, take the axe from spawn: TooFar" "$(t take_tool $((P+2)) rowdy)" "results=TooFar "
 stop "$W"
 
 # 8. collisions and bounds

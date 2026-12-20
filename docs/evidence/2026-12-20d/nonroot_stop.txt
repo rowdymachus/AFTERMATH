@@ -1,0 +1,10 @@
+  PASS unremovable stop request (read-only control folder): exit 7, lock released, request kept
+  PASS next start refuses while that request is still there (exit 6)
+  PASS mode-000 request as non-root: honoured and removed, exit 0
+  PASS final save failed (read-only world folder): exit 7, reported
+  PASS the saved files are unchanged (no partial write)
+  PASS no temp files left in the world folder
+  PASS lock folder kept WITH its owner record (not an empty, unknown lock)
+  PASS next start takes over the dead owner's lock and loads the last saved state (2 planks)
+  PASS client stop request in a folder it may not write: CannotCreate, nothing created
+NONROOT STOP: PASS (user tester)

@@ -1,0 +1,15 @@
+  PASS client started its server, was welcomed, stopped it cleanly (exit 0)
+  PASS world saved, stop request consumed, lock released
+  PASS second session reopened the SAME world (source=files, generation 2)
+  PASS port collision (exit 8) -> next port, welcomed, clean stop
+  PASS world already open elsewhere: child exit 2 reported, client exit 9
+  PASS the failed attempt changed nothing in the world
+  PASS server killed under the client: reported, client exit 9, no fallback
+  PASS client wrote nothing after the server died
+  PASS next session takes over the dead server's lock and loads the world
+tests/lifecycle.sh: line 17: 26117 Killed                  "$GODOT" --headless --path "$ROOT" -- --client --play-local --port-base $P "$@" 2>&1
+  PASS client killed -> orphan server stopped itself after 3 s idle, lock released
+  PASS the world is still there (idle stop saves, never discards)
+  PASS two simultaneous stop requests: one created, one Exists
+  PASS server stopped exactly once, exit 0
+LIFECYCLE: PASS

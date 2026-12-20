@@ -421,3 +421,21 @@ func test_g23_claim_migration_and_invariant() -> bool:
 	check(s.dirty, "a session built on an old axe-holding save is dirty, so the migrated claim gets saved")
 	check_eq(s.save[GameSession.CLAIMS].get(GameSession.STARTER_CLAIM), true, "session holds the claim:")
 	return true
+
+
+func test_g24_a_corrupt_claim_record_never_resets_the_claim() -> bool:
+	# no axe held, but the claim record is damaged: must stay CLAIMED (fail closed)
+	for bad in ["yes", 1, [true], true, null]:
+		var d := {"inventory": [], "claims": bad}
+		var note := GameSession.normalize_claims(d)
+		check(GameSession._is_true(d["claims"].get(GameSession.STARTER_CLAIM)), "claims=%s: reset to unclaimed (%s)" % [str(bad), note])
+		check(note != "", "claims=%s: a note is recorded" % str(bad))
+	# a missing record (older save without the field) and no axe: unclaimed, nothing invented
+	var fresh := {"inventory": []}
+	GameSession.normalize_claims(fresh)
+	check(not GameSession._is_true(fresh["claims"].get(GameSession.STARTER_CLAIM)), "missing record + no axe stays unclaimed")
+	# a well-formed claim is never cleared by normalization, with or without the axe
+	var kept := {"inventory": [], "claims": {"starter_axe": true}}
+	GameSession.normalize_claims(kept)
+	check(kept["claims"]["starter_axe"] == true, "true claim kept")
+	return true
