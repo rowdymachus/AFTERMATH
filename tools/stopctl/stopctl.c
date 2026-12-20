@@ -129,6 +129,14 @@ int main(int argc, char **argv) {
         if (!marked) { close(pfd); return out(op, "NotAWorld", 3); }
     }
 
+#ifdef STOPCTL_TEST_HOOKS
+    /* TEST BUILD ONLY (build/stopctl_testhooks): widens the gap between pinning the
+       parent and acting, so tests can swap paths deterministically. Never in build/stopctl. */
+    {
+        const char *w = getenv("STOPCTL_TEST_WINDOW_MS");
+        if (w && atoi(w) > 0) { printf("STOPCTL window %s\n", op); usleep((useconds_t)atoi(w) * 1000); }
+    }
+#endif
     struct stat st;
     int have = fstatat(pfd, name, &st, AT_SYMLINK_NOFOLLOW) == 0;
     if (!have && errno != ENOENT) { close(pfd); return out(op, "StatFailed", 7); }

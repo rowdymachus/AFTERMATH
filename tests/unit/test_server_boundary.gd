@@ -142,6 +142,20 @@ func test_b06_network_adapter_cannot_reach_gameplay() -> bool:
 
 
 func test_b07_client_stop_request_is_create_only() -> bool:
+	# Both paths: the GDScript fallback and (where the helper is built) native stopctl.
+	var modes := ["fallback"]
+	if NativeStop.available():
+		modes.append("native")
+	else:
+		print("    note: native stopctl not built here; B07 covers the fallback only")
+	for m in modes:
+		OS.set_environment("AFTERMATH_STOP_MODE", m)
+		_b07_once(m)
+	OS.set_environment("AFTERMATH_STOP_MODE", "")
+	return true
+
+
+func _b07_once(mode: String) -> void:
 	# Runs in this test process (role switched to client and restored); the DEV paths
 	# live in the test run's own user folder, never the owner's.
 	StoreAuthority._set_role_for_tests("client")
@@ -149,10 +163,16 @@ func test_b07_client_stop_request_is_create_only() -> bool:
 	var parent := path.get_base_dir()
 	DirAccess.make_dir_recursive_absolute(parent)
 	OS.execute("rm", ["-rf", path])
+	# a world folder with its marker (the native helper only acts next to a real world)
+	DirAccess.make_dir_recursive_absolute(ClientStopRequest.world_dir())
+	var wf := FileAccess.open(ClientStopRequest.world_dir().path_join("world.json"), FileAccess.WRITE)
+	wf.store_string("{}")
+	wf.close()
 	check_eq(path, ClientStopRequest.world_dir() + ".stop", "path is the world folder + .stop")
 	check(not "user://saves/slot_1".trim_prefix("user://") in path, "never the owner's G2 slot")
 	var a := ClientStopRequest.request_stop()
-	check(a["created"] and DirAccess.dir_exists_absolute(path), "created an empty directory: %s" % str(a))
+	check(a["created"] and DirAccess.dir_exists_absolute(path), "[%s] created an empty directory: %s" % [mode, str(a)])
+	check_eq(a.get("via"), mode, "[%s] the request went through:" % mode)
 	var b := ClientStopRequest.request_stop()
 	check(not b["created"] and b["reason"] == "Exists", "repeated request: no write, Exists")
 	DirAccess.remove_absolute(path)
@@ -182,7 +202,8 @@ func test_b07_client_stop_request_is_create_only() -> bool:
 		OS.execute("rm", ["-f", parent])
 		OS.execute("mv", [real_parent, parent])
 	StoreAuthority._set_role_for_tests("server")
-	return true
+
+
 
 
 func test_b08_network_gate_allows_only_approved_intents_from_the_session_owner() -> bool:

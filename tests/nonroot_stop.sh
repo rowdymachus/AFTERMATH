@@ -22,7 +22,8 @@ waitfor "$BASE/a.txt" "\[server\] ready"
 touch "$W1.stop"; chmod 555 "$P1"           # the world folder itself stays writable
 wait $A; ac=$?
 chmod 755 "$P1"
-[ $ac -eq 7 ] && [ -e "$W1.stop" ] && [ ! -d "$W1/world.lock" ] && grep -q "could not be removed" "$BASE/a.txt" \
+# (wording differs by path: GDScript fallback "could not be removed", native "RemoveFailed")
+[ $ac -eq 7 ] && [ -e "$W1.stop" ] && [ ! -d "$W1/world.lock" ] && grep -qE "could not be removed|RemoveFailed" "$BASE/a.txt" \
   && ok "unremovable stop request (read-only control folder): exit 7, lock released, request kept" \
   || bad "unremovable request: exit $ac $(tail -4 "$BASE/a.txt")"
 o=$(srv --world "$W1" --run-seconds 1); oc=$?
@@ -62,10 +63,12 @@ n=$(srv --world "$W3" --run-seconds 1); nc=$?
 [ $nc -eq 0 ] && echo "$n" | grep -q "ready .*planks=2" && ok "next start takes over the dead owner's lock and loads the last saved state (2 planks)" || bad "next start: $nc $n"
 
 # 4. the client's create-only stop request without permission: refused, nothing created
-H="$BASE/userdata"; SAVES="$H/godot/app_userdata/AFTERMATH/saves"; mkdir -p "$SAVES"; chmod 555 "$SAVES"
+#    (a real DEV world is present: the native helper only acts next to one)
+H="$BASE/userdata"; SAVES="$H/godot/app_userdata/AFTERMATH/saves"; mkdir -p "$SAVES/g3_net_dev"
+echo '{}' > "$SAVES/g3_net_dev/world.json"; chmod 555 "$SAVES"
 r=$(XDG_DATA_HOME="$H" HOME="$BASE/h" "$GODOT" --headless --path "$ROOT" -- --client --request-stop-only 2>&1 | grep "stop request")
 chmod 755 "$SAVES"
-echo "$r" | grep -q "created=false reason=CannotCreate" && [ -z "$(ls -A "$SAVES")" ] \
+echo "$r" | grep -q "created=false reason=CannotCreate" && [ ! -e "$SAVES/g3_net_dev.stop" ] && [ "$(ls -A "$SAVES")" = "g3_net_dev" ] \
   && ok "client stop request in a folder it may not write: CannotCreate, nothing created" || bad "client capability: $r $(ls -A "$SAVES")"
 
 rm -rf "$BASE"

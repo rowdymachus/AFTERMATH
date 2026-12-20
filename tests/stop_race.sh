@@ -8,6 +8,9 @@
 # Usage: tests/stop_race.sh <godot binary>
 set -u
 GODOT="$1"
+# This suite documents the GDScript FALLBACK (NOT race-free). The native helper path is
+# tested by tests/stop_race_native.sh.
+export AFTERMATH_STOP_MODE=fallback
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 T="$(mktemp -d)"
 fail=0

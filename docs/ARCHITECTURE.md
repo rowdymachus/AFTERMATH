@@ -349,7 +349,7 @@ If the save cannot be loaded the game does not start and writes nothing.
 - NOT done: client-side prediction/reconciliation in the playable scene; the G2 scene
   still moves locally. Only the separate-process test client drives server movement.
 
-## Native stop helper `tools/stopctl` (workstream 3; built 2026-12-20d, NOT yet wired in)
+## Native stop helper `tools/stopctl` (workstream 3; built 2026-12-20d, wired in 2026-12-20e)
 
 - C, POSIX only (`tools/stopctl/build.sh`; build output git-ignored). Ops: probe,
   request, consume, check. The caller gives only the world directory; the entry name
@@ -366,7 +366,25 @@ If the save cannot be loaded the game does not start and writes nothing.
 - Evidence (native helper class, standalone): tests/stopctl.sh, 35 checks as root and 34
   as an unprivileged user (one root-only ownership case), including three races
   (parent flip x400, entry flip x400, concurrent requesters x50). Planted bugs caught.
-- The Godot stop path does NOT use it yet, so the stop path is still NOT race-free.
+- ~~The Godot stop path does NOT use it yet, so the stop path is still NOT race-free.~~
+- Wired in 2026-12-20e (`scripts/net/native_stop.gd`, `NativeStop`). AFTERMATH_STOP_MODE:
+  `auto` (default) = helper when its probe succeeds, else the GDScript path, which is
+  printed as "GDScript fallback: NOT race-free"; `native` = helper required, otherwise the
+  server exits 6 before touching the world and the client refuses (NativeUnavailable);
+  `fallback` = always GDScript (tests). The server prints which one it uses on
+  "stop control ok". A custom --stop-file cannot use the helper (fallback, or refused in
+  `native`). Helper location: AFTERMATH_STOPCTL, else res://tools/stopctl/build/stopctl.
+- What "race-free" means here, precisely: on Linux with the helper, the request/removal
+  cannot be redirected through a symlink in the path or at the entry, and acts only in the
+  pinned parent folder. A parent folder renamed away mid-operation is detected
+  (ParentChanged -> server exit 7 / client reason ParentChanged), not prevented. The
+  server's PRESENCE polling (does a request exist?) still uses Godot file checks; it only
+  decides to stop, never removes anything.
+- Windows: no helper build -> `auto` uses the labelled fallback (NOT race-free); `native`
+  refuses. macOS: the C file should build (POSIX) but has NOT been built or tested.
+- Evidence through Godot: tests/stop_race_native.sh (12 checks; the race window comes
+  from the TEST build `stopctl_testhooks`, which build.sh proves is absent from
+  `stopctl`). tests/stop_race.sh is pinned to `fallback` and documents that path.
 
 ## Stop-request replacement races (closed 2026-12-20)
 

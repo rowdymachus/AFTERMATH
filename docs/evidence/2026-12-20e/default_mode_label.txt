@@ -1,0 +1,1 @@
+[server] stop control ok: /tmp/tmp.lQ2D6ODdT2/w.stop [native stopctl (fd-relative, no-follow)]

@@ -5,4 +5,7 @@ set -eu
 cd "$(dirname "$0")"
 mkdir -p build
 ${CC:-cc} -O2 -Wall -Wextra -Werror -std=c11 -o build/stopctl stopctl.c
-echo "built $(pwd)/build/stopctl"
+# test-only variant with a deterministic race window (env STOPCTL_TEST_WINDOW_MS)
+${CC:-cc} -O2 -Wall -Wextra -Werror -std=c11 -DSTOPCTL_TEST_HOOKS -o build/stopctl_testhooks stopctl.c
+if strings build/stopctl | grep -q STOPCTL_TEST_WINDOW_MS; then echo "test hook leaked into build/stopctl" >&2; exit 1; fi
+echo "built $(pwd)/build/stopctl (+ build/stopctl_testhooks for tests only)"

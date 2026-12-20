@@ -1,0 +1,13 @@
+  PASS server reports the native helper as its stop control
+  PASS baseline: request consumed by the helper, exit 0
+  PASS parent swapped mid-consume: the victim's entry is untouched
+  PASS the helper removed the request in the pinned original folder
+  PASS and reported it: exit 7 (ParentChanged)
+  PASS request swapped for a symlink: victim directory and its data intact (exit 0)
+  PASS swapped for a non-empty directory: content kept, exit 7 (NotEmpty)
+  PASS client: parent swapped mid-request: nothing created at the link target
+  PASS client: created in the pinned original folder and reported ParentChanged
+  PASS native required, helper missing: server exit 6 before touching the world
+  PASS native required, helper missing: client refuses, nothing created
+  PASS auto without the helper: fallback, labelled NOT race-free
+STOP RACE NATIVE: PASS

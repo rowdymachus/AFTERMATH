@@ -9,6 +9,10 @@ extends RefCounted
 ##   - refuses if the parent folder is a symlink or the path is not canonical
 ## The server removes the empty directory when it stops (rmdir, empty only).
 ## Allowed by unit test B03/B07 as the only DirAccess use in client code.
+## Since 2026-12-20 (workstream 3) the request goes through the native helper
+## (NativeStop / tools/stopctl, fd-relative, no-follow) when it is available; the GDScript
+## mkdir below is the fallback and is NOT race-free. AFTERMATH_STOP_MODE=native refuses
+## instead of falling back (reason NativeUnavailable).
 
 ## The DEV world the local child server runs (never the owner's G2 slot).
 const WORLD := "user://saves/g3_net_dev"
@@ -34,6 +38,22 @@ static func request_stop() -> Dictionary:
 ## has no delete capability, so an empty directory may then exist at the link's target;
 ## nothing else is ever written.
 static func _request(window: float) -> Dictionary:
+	var how := NativeStop.decide()
+	if how["use"] == "refuse":
+		return {"created": false, "reason": "NativeUnavailable", "via": "none"}
+	if how["use"] == "native":
+		var r := NativeStop.request(world_dir())
+		var map := {"Created": [true, ""], "ParentChanged": [true, "ParentChanged"], "Exists": [false, "Exists"],
+			"Symlink": [false, "ParentIsLink"], "WorldNotDir": [false, "ParentIsLink"], "NoWorld": [false, "ParentMissing"],
+			"NotAWorld": [false, "ParentMissing"], "ParentMissing": [false, "ParentMissing"]}
+		var m: Array = map.get(r["word"], [false, "CannotCreate"])
+		return {"created": m[0], "reason": m[1], "via": "native"}
+	var res := _request_fallback(window)
+	res["via"] = "fallback"
+	return res
+
+
+static func _request_fallback(window: float) -> Dictionary:
 	var path := stop_path()
 	if not path.is_absolute_path() or path.simplify_path() != path or path.get_file() != world_dir().get_file() + ".stop":
 		return {"created": false, "reason": "NotCanonical"}

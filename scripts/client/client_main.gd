@@ -41,7 +41,7 @@ func _ready() -> void:
 		if wi >= 0 and wi + 1 < args.size():
 			w = args[wi + 1].to_float()
 		var r := ClientStopRequest._request(w) if w > 0.0 else ClientStopRequest.request_stop()
-		print("[client] stop request created=%s reason=%s path=%s" % [r["created"], r["reason"], ClientStopRequest.stop_path()])
+		print("[client] stop request created=%s reason=%s via=%s path=%s" % [r["created"], r["reason"], r.get("via", "?"), ClientStopRequest.stop_path()])
 		get_tree().quit(0)
 		return
 	var port := 0

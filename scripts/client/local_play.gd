@@ -148,7 +148,7 @@ func _begin_stop(why: String) -> void:
 		_net.send({"type": "bye"})
 		_net.flush()
 	var r := ClientStopRequest.request_stop()
-	print("[launcher] stop requested (%s): created=%s %s" % [why, r["created"], r["reason"]])
+	print("[launcher] stop requested (%s): created=%s %s via=%s" % [why, r["created"], r["reason"], r.get("via", "?")])
 	_phase = "stopping"
 	_t = 0.0
 	set_meta("why", why)

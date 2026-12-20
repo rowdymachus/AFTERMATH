@@ -1,0 +1,35 @@
+  PASS unremovable stop request (read-only control folder): exit 7, lock released, request kept
+  PASS next start refuses while that request is still there (exit 6)
+  PASS mode-000 request as non-root: honoured and removed, exit 0
+  PASS final save failed (read-only world folder): exit 7, reported
+  PASS the saved files are unchanged (no partial write)
+  PASS no temp files left in the world folder
+  PASS lock folder kept WITH its owner record (not an empty, unknown lock)
+  PASS next start takes over the dead owner's lock and loads the last saved state (2 planks)
+  PASS client stop request in a folder it may not write: CannotCreate, nothing created
+NONROOT STOP: PASS (user tester)
+==fallback==
+  PASS unremovable stop request (read-only control folder): exit 7, lock released, request kept
+  PASS next start refuses while that request is still there (exit 6)
+  PASS mode-000 request as non-root: honoured and removed, exit 0
+  PASS final save failed (read-only world folder): exit 7, reported
+  PASS the saved files are unchanged (no partial write)
+  PASS no temp files left in the world folder
+  PASS lock folder kept WITH its owner record (not an empty, unknown lock)
+  PASS next start takes over the dead owner's lock and loads the last saved state (2 planks)
+  PASS client stop request in a folder it may not write: CannotCreate, nothing created
+NONROOT STOP: PASS (user tester)
+==native-races==
+  PASS server reports the native helper as its stop control
+  PASS baseline: request consumed by the helper, exit 0
+  PASS parent swapped mid-consume: the victim's entry is untouched
+  PASS the helper removed the request in the pinned original folder
+  PASS and reported it: exit 7 (ParentChanged)
+  PASS request swapped for a symlink: victim directory and its data intact (exit 0)
+  PASS swapped for a non-empty directory: content kept, exit 7 (NotEmpty)
+  PASS client: parent swapped mid-request: nothing created at the link target
+  PASS client: created in the pinned original folder and reported ParentChanged
+  PASS native required, helper missing: server exit 6 before touching the world
+  PASS native required, helper missing: client refuses, nothing created
+  PASS auto without the helper: fallback, labelled NOT race-free
+STOP RACE NATIVE: PASS

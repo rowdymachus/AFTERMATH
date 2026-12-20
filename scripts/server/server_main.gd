@@ -45,6 +45,7 @@ var _session_owner := ""
 const NETWORK_INTENTS := ["harvest", "take_tool"]
 var _deadline := -1.0
 var _stop_file := ""
+var _stop_ctl := {"use": "fallback", "label": NativeStop.FALLBACK_LABEL}
 var _heartbeat_left := SplitSaveStore.LOCK_HEARTBEAT_SECONDS
 var _stopping := false
 var _draining := false
@@ -145,7 +146,17 @@ func _ready() -> void:
 	if present != "none":
 		_exit(6, "a stop request (%s) is already at %s; it was left in place. Remove it to start." % [present, _stop_file])
 		return
-	print("[server] stop control ok: ", _stop_file)
+	# Who removes the request at the end: the native helper (canonical path only) or the
+	# GDScript path, which is reported as NOT race-free. Mode: AFTERMATH_STOP_MODE.
+	_stop_ctl = NativeStop.decide()
+	if _stop_ctl["use"] == "native" and a["stop_file"] != "":
+		# the helper only knows "<world>.stop"; a custom path cannot use it
+		_stop_ctl = {"use": "refuse", "label": "a custom --stop-file cannot use the native helper"} if NativeStop.mode() == "native" \
+			else {"use": "fallback", "label": NativeStop.FALLBACK_LABEL + " (custom --stop-file)"}
+	if _stop_ctl["use"] == "refuse":
+		_exit(6, "stop control refused: " + _stop_ctl["label"] + " (AFTERMATH_STOP_MODE=native)")
+		return
+	print("[server] stop control ok: %s [%s]" % [_stop_file, _stop_ctl["label"]])
 	if a["test_startup_delay"] > 0.0: # test-only: widens the window after the check
 		OS.delay_msec(int(a["test_startup_delay"] * 1000.0))
 	var now := int(Time.get_unix_time_from_system())
@@ -369,6 +380,18 @@ static func consume_stop_request(path: String, delay: float = 0.0) -> String:
 	return ""
 
 
+## Native removal (tools/stopctl): only the exact pinned entry, never through a link.
+func _consume_native() -> String:
+	var r := NativeStop.consume(world_dir.simplify_path().trim_suffix("/"))
+	match r["word"]:
+		"Consumed", "Absent":
+			return ""
+		"ParentChanged":
+			return "stop request removed in the pinned folder, but the folder path changed meanwhile (native stopctl ParentChanged); check: " + _stop_file
+		_:
+			return "stop request left in place (native stopctl: %s, exit %d): %s" % [r["word"] if r["word"] != "" else "no answer", r["code"], _stop_file]
+
+
 static func _stop_request_state(path: String) -> Dictionary:
 	var parent := path.get_base_dir()
 	var up := DirAccess.open(parent.get_base_dir())
@@ -426,7 +449,7 @@ func _finish_shutdown() -> void:
 		if not r["ok"]:
 			problems.append("final save failed: %s" % r.get("reason", ""))
 	store.release_lock()
-	var why_kept := consume_stop_request(_stop_file, _consume_delay)
+	var why_kept := _consume_native() if _stop_ctl["use"] == "native" else consume_stop_request(_stop_file, _consume_delay)
 	if why_kept != "":
 		problems.append(why_kept)
 	if problems.is_empty():
