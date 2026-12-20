@@ -39,6 +39,10 @@ var deplete_at := 0.0
 var rids: Array = []
 var deplete_count := 5
 var lost_until := -1.0
+var epoch := 0
+var auto_n := 0
+var retry_at := -1.0
+var retry_rid := ""
 
 
 func _initialize() -> void:
@@ -51,6 +55,8 @@ func _initialize() -> void:
 	for k in range(3, a.size()):
 		rids.append(a[k])
 	limit = {"silent": 8.0, "hold": 30.0, "reconnect": 6.0, "harvest_deplete": 7.5, "harvest_three": 5.0}.get(scenario, 4.0)
+	if OS.get_environment("NETTEST_LIMIT") != "":
+		limit = OS.get_environment("NETTEST_LIMIT").to_float()
 	_connect()
 
 
@@ -67,12 +73,11 @@ func _hello(v: int = 1) -> void:
 		net.send_raw(JSON.stringify({"v": v, "type": "hello", "name": player, "key": key}).to_utf8_buffer())
 
 
-func _rid() -> String:
-	return Crypto.new().generate_random_bytes(16).hex_encode()
-
-
 func _harvest(seq: int, node: Variant, rid: String = "") -> void:
-	net.send({"type": "intent", "seq": seq, "intent": {"kind": "harvest", "node_id": node, "rid": rid if rid != "" else _rid()}})
+	if rid == "":
+		auto_n += 1
+		rid = _rid(1000 + auto_n)
+	net.send({"type": "intent", "seq": seq, "intent": {"kind": "harvest", "node_id": node, "rid": rid}})
 
 
 func _bad(n: int) -> void:
@@ -81,8 +86,8 @@ func _bad(n: int) -> void:
 
 
 func _done() -> void:
-	print("NETTEST %s welcome=%d refuse=%s results=%s disconnected=%s you=%s" % [scenario, welcomes,
-		",".join(refusals), ",".join(results), disconnected, JSON.stringify(you)])
+	print("NETTEST %s welcome=%d refuse=%s results=%s disconnected=%s you=%s epoch=%d" % [scenario, welcomes,
+		",".join(refusals), ",".join(results), disconnected, JSON.stringify(you), epoch])
 	net.close()
 	quit(0)
 
@@ -107,6 +112,8 @@ func _process(delta: float) -> bool:
 					"welcome":
 						welcomes += 1
 						you = m.get("you", {})
+						epoch = int(m.get("epoch", 0))
+						_on_welcome()
 					"refuse": refusals.append(str(m.get("reason")))
 					"result": results.append((("ok%d" % int(m.get("remaining", -1))) + ("R" if m.get("replayed", false) else "")) if m.get("ok") else str(m.get("reason")))
 			"disconnected":
@@ -118,7 +125,10 @@ func _process(delta: float) -> bool:
 		_connect()
 	if scenario == "harvest_three":
 		deplete_count = 3
-	if scenario in ["harvest_deplete", "harvest_three"] and step == 1 and next_seq <= deplete_count and t >= deplete_at:
+	if retry_at > 0.0 and t >= retry_at:
+		retry_at = -1.0
+		_harvest(3, "oak_1", retry_rid)
+	if scenario in ["harvest_deplete", "harvest_three"] and welcomes > 0 and next_seq <= deplete_count and t >= deplete_at:
 		_harvest(next_seq, "oak_1")
 		next_seq += 1
 		deplete_at = t + 1.05     # just over the 0.9 s server cooldown
@@ -164,44 +174,10 @@ func _on_connected() -> void:
 			var it := {"type": "intent", "seq": 1, "intent": {"kind": "craft", "station_id": "saw_1", "recipe_id": "plank"}}
 			net.send(it)
 			net.send(it)
-		"harvest", "watch_then_harvest":
-			_hello()
-			_harvest(1, "oak_1")
-		"watch":
-			_hello()
-		"harvest_dup":
-			_hello()
-			_harvest(1, "oak_1")
-			_harvest(1, "oak_1")
-		"harvest_spam":
-			_hello()
-			for i in range(1, 31):
-				_harvest(i, "oak_1")
-		"harvest_bad":
-			_hello()
-			_harvest(1, "nope")
-			_harvest(2, 5)
-			net.send({"type": "intent", "seq": 3, "intent": {"kind": "craft", "station_id": "saw_1", "recipe_id": "plank"}})
-			net.send({"type": "intent", "seq": 4, "intent": {"kind": "harvest"}})
-			_harvest(5, "x".repeat(200))
-		"harvest_deplete", "harvest_three":
-			_hello()
-		"lost_reply":
-			# send, then vanish before the reply can be read: the server commits, the
-			# client never learns the outcome
-			_hello()
-			_harvest(1, "oak_1", rids[0])
-			lost_until = t + 0.6        # keep the link up so ENet delivers, but read nothing
-		"retry":
-			_hello()
-			_harvest(1, "oak_1", rids[0])
-		"race_last":
-			_hello()
-			_harvest(1, "oak_1", rids[0])
-			_harvest(2, "oak_1", rids[1])
-		"no_rid":
-			_hello()
-			net.send({"type": "intent", "seq": 1, "intent": {"kind": "harvest", "node_id": "oak_1"}})
+		"harvest", "watch_then_harvest", "watch", "harvest_dup", "harvest_spam", "harvest_bad", \
+				"harvest_deplete", "harvest_three", "lost_reply", "retry", "race_last", "no_rid", "refused_retry", \
+				"take_tool", "take_twice", "walk_to_tree", "harvest_then_same":
+			_hello()                  # the actions start when the welcome (with the epoch) arrives
 		"move":
 			_hello()
 			net.send({"type": "move", "t": 0.1, "pos": [1.0, 0.0, -2.0], "on_floor": true})
@@ -211,3 +187,50 @@ func _on_connected() -> void:
 			else:
 				_bad(10)
 				_hello()
+
+
+func _rid(n: int) -> String:
+	return "%d:%d" % [epoch, n]
+
+
+## Turn an argument into a request id: "E:N" is used as is, "N" uses this welcome's epoch.
+func _arg_rid(i: int) -> String:
+	return rids[i] if ":" in rids[i] else _rid(int(rids[i]))
+
+
+func _on_welcome() -> void:
+	match scenario:
+		"harvest", "watch_then_harvest":
+			_harvest(1, "oak_1")
+		"harvest_dup":
+			_harvest(1, "oak_1", _rid(1))
+			_harvest(1, "oak_1", _rid(1))
+		"harvest_spam":
+			for i in range(1, 31):
+				_harvest(i, "oak_1")
+		"harvest_bad":
+			_harvest(1, "nope")
+			_harvest(2, 5)
+			net.send({"type": "intent", "seq": 3, "intent": {"kind": "craft", "station_id": "saw_1", "recipe_id": "plank"}})
+			net.send({"type": "intent", "seq": 4, "intent": {"kind": "harvest", "node_id": "oak_1"}})   # no rid
+			_harvest(5, "x".repeat(200))
+		"lost_reply":
+			# the server commits; this client never reads the result
+			var r := _arg_rid(0)
+			print("NETTEST lost_reply rid=%s" % r)
+			_harvest(1, "oak_1", r)
+			lost_until = t + 0.6
+		"retry":
+			_harvest(1, "oak_1", _arg_rid(0))
+		"race_last":
+			_harvest(1, "oak_1", _arg_rid(0))
+			_harvest(2, "oak_1", _arg_rid(1))
+		"no_rid":
+			net.send({"type": "intent", "seq": 1, "intent": {"kind": "harvest", "node_id": "oak_1"}})
+		"harvest_then_same":
+			# n=1 succeeds; n=2 is sent at once (Cooldown, not recorded) and resent with
+			# the SAME id after the cooldown (re-evaluated -> ok)
+			_harvest(1, "oak_1", _rid(1))
+			_harvest(2, "oak_1", _rid(2))
+			retry_rid = _rid(2)
+			retry_at = t + 1.2

@@ -272,17 +272,21 @@ If the save cannot be loaded the game does not start and writes nothing.
   DEV fixtures `--test-player-pos` and `--test-give-tool` (taking a tool is not a network
   action yet). No client can set either.
 - Welcome carries `you = {wood, nodes}` for the session owner (reconciliation view).
-- **Exactly-once across reconnect and restart (2026-12-20):** every network intent
-  carries a client-chosen request id `rid` (16-64 lowercase hex) that the client REUSES
-  when it retries after a lost reply, reconnect or server restart. `RequestLedger`
-  records the result of every state-changing request in the PLAYER file in the same
-  commit as the change (journal), bounded to 256 entries (oldest dropped). A known rid is
-  answered from the record (`replayed: true`) and never executed again; refusals are not
-  recorded and may be retried. Missing/invalid rid -> BadRequestId. Limits: a retry
-  older than the last 256 state-changing requests is not recognised; the seq cache is
-  still per connection.
-- Competing requests for the last unit: the single-threaded session decides strictly in
-  order; one wins, the other gets a deterministic refusal (Cooldown at the same instant,
+- **Request ids and their horizon (RequestLedger v2, 2026-12-20):** ids are
+  `"<epoch>:<n>"`. The server ISSUES the epoch in each welcome to the session owner and
+  saves it first (never reissued, even after a restart); the client picks increasing n and
+  REUSES the id on retry. Server order: malformed or never-issued epoch -> BadRequestId;
+  recorded -> replayed (never executed again); outside the retention horizon ->
+  RequestExpired (never executed, never treated as new); else new. Horizon: the last 16
+  epochs, and per epoch the last 64 state-changing requests (an id at or below the
+  eviction floor is expired). The record is in the PLAYER file in the same commit as the
+  change. Refusals are not recorded: the same id retried later is re-evaluated (may
+  succeed once, then replays); a new action needs a new n. Guarantee, stated precisely:
+  exactly-once for ids inside the horizon; ids outside it are refused.
+  Known edge: a CORRUPT ledger is reset to next_epoch=1 (logged); an old client still
+  holding a pre-corruption epoch could then collide. DEV-only risk, documented.
+- Competing requests for the last unit (single owner, arrival order - NOT multi-player
+  fairness): the single-threaded session decides strictly in order; one wins, the other gets a deterministic refusal (Cooldown at the same instant,
   Depleted later); a replay of the winner's rid returns its recorded result.
 - Evidence: tests/net_harvest.sh (separate processes, loopback): success + immediate save,
   duplicate seq executed once, spam (RateLimited + Cooldown, <=1 success), unknown/bad/

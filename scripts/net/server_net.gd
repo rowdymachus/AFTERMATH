@@ -100,7 +100,7 @@ func _receive(peer: ENetPacketPeer, bytes: PackedByteArray, now: float) -> void:
 						return
 					p["name"] = msg["name"]
 					_send(peer, {"type": "welcome", "name": msg["name"], "peer": p["id"], "server_pid": OS.get_process_id(),
-						"you": server.snapshot_for(msg["name"])})
+						"you": server.snapshot_for(msg["name"]), "epoch": g.get("epoch", 0)})
 					print("[net] peer %d welcomed" % p["id"])
 				"bye":
 					_drop(peer, "Bye")

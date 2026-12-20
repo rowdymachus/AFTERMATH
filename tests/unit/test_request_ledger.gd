@@ -1,69 +1,101 @@
 extends UnitTest
-## Durable request ids: exactly-once across reconnect and restart (RequestLedger).
-
-const RID_A := "0123456789abcdef0123456789abcdef"
-const RID_B := "fedcba9876543210fedcba9876543210"
+## Durable request ids "<epoch>:<n>" (RequestLedger v2): exactly-once inside the
+## retention horizon, RequestExpired outside it, never "new" for an old id.
 
 
-func test_l01_request_ids() -> bool:
-	check(RequestLedger.valid_rid(RID_A))
-	check(RequestLedger.valid_rid("0123456789abcdef"), "16 hex chars is the minimum")
-	for bad in [null, 5, "", "0123456789abcde", "0123456789ABCDEF", "g123456789abcdef", "x".repeat(65), "0123456789abcdef ", "../../../../etc/pass"]:
-		check(not RequestLedger.valid_rid(bad), "refused: %s" % str(bad))
+func _save() -> Dictionary:
+	var s := SaveSchema.create_template()
+	RequestLedger.sanitize(s)
+	return s
+
+
+func test_l01_request_id_format() -> bool:
+	for good in ["1:1", "12:345", "999999999:999999999"]:
+		check(not RequestLedger.parse(good).is_empty(), "accepted: %s" % good)
+	for bad in [null, 5, "", "1", "1:", ":1", "0:1", "1:0", "01:1", "1:01", "-1:1", "+1:1", "1:1:1", "a:1",
+			"1:1 ", "1234567890:1", "0123456789abcdef0123456789abcdef", "../1:1"]:
+		var p := RequestLedger.parse(bad)
+		check(p.is_empty() or p["e"] < 1 or p["n"] < 1, "refused: %s" % str(bad))
 	return true
 
 
-func test_l02_record_and_lookup() -> bool:
-	var save := SaveSchema.create_template()
-	check(RequestLedger.lookup(save, RID_A).is_empty(), "nothing recorded yet")
-	RequestLedger.record(save, RID_A, {"ok": true, "reason": "", "remaining": 3}, 1000)
-	var r := RequestLedger.lookup(save, RID_A)
-	check(r["ok"] and r["remaining"] == 3, str(r))
-	r["remaining"] = 99
-	check_eq(RequestLedger.lookup(save, RID_A)["remaining"], 3, "lookup returns a copy:")
-	check(RequestLedger.lookup(save, RID_B).is_empty(), "another rid is unknown")
-	check_eq(SaveSchema.check_invariants(save), "", "a save with a ledger is still valid:")
+func test_l02_epochs_are_issued_by_the_server_only() -> bool:
+	var s := _save()
+	check_eq(RequestLedger.check(s, "1:1")["state"], "bad", "no epoch issued yet:")
+	check_eq(RequestLedger.issue_epoch(s), 1)
+	check_eq(RequestLedger.issue_epoch(s), 2)
+	check_eq(RequestLedger.check(s, "2:1")["state"], "new")
+	check_eq(RequestLedger.check(s, "3:1")["state"], "bad", "a future epoch cannot be invented:")
+	check_eq(SaveSchema.check_invariants(s), "", "the save stays valid:")
 	return true
 
 
-func test_l03_bounded_oldest_dropped_first() -> bool:
-	var save := SaveSchema.create_template()
-	for i in RequestLedger.MAX_ENTRIES + 10:
-		RequestLedger.record(save, "%032x" % (i + 1), {"ok": true, "reason": "", "i": i}, 1000 + i)
-	check_eq(save[RequestLedger.FIELD].size(), RequestLedger.MAX_ENTRIES)
-	check(RequestLedger.lookup(save, "%032x" % 1).is_empty(), "the oldest is dropped")
-	check_eq(RequestLedger.lookup(save, "%032x" % (RequestLedger.MAX_ENTRIES + 10))["i"], RequestLedger.MAX_ENTRIES + 9, "the newest is kept:")
+func test_l03_record_replay_and_refusal_semantics() -> bool:
+	var s := _save()
+	var e := RequestLedger.issue_epoch(s)
+	var rid := "%d:7" % e
+	check_eq(RequestLedger.check(s, rid)["state"], "new")
+	# a refusal is not recorded: the same id stays "new" and may be re-evaluated
+	check_eq(RequestLedger.check(s, rid)["state"], "new", "after a refusal (not recorded):")
+	RequestLedger.record(s, rid, {"ok": true, "reason": "", "remaining": 2}, 1000)
+	var r := RequestLedger.check(s, rid)
+	check(r["state"] == "replay" and r["result"]["remaining"] == 2, str(r))
+	r["result"]["remaining"] = 99
+	check_eq(RequestLedger.check(s, rid)["result"]["remaining"], 2, "replay returns a copy:")
 	return true
 
 
-func test_l04_sanitize_on_load() -> bool:
-	var a := {}
-	check_eq(RequestLedger.sanitize(a), "", "missing -> empty, no note")
-	check_eq(a[RequestLedger.FIELD], {})
-	var b := {RequestLedger.FIELD: "garbage"}
-	check(RequestLedger.sanitize(b) != "", "not a dictionary -> reset with a note")
-	check_eq(b[RequestLedger.FIELD], {})
-	var c := {RequestLedger.FIELD: {RID_A: {"result": {"ok": true}}, "BAD": {"result": {}}, RID_B: 7}}
-	check(RequestLedger.sanitize(c).begins_with("dropped 2"), "bad keys/entries dropped")
-	check_eq(c[RequestLedger.FIELD].keys(), [RID_A])
-	return true
-
-
-func test_l05_ledger_lives_in_the_player_file() -> bool:
-	var combined := SaveSchema.create_template()
-	RequestLedger.record(combined, RID_A, {"ok": true, "reason": ""}, 1000)
-	var parts := SplitSaveStore.split(combined, "local")
-	check(parts["player"].has(RequestLedger.FIELD), "player doc holds the ledger")
-	check(not parts["world"].has(RequestLedger.FIELD), "world doc does not")
+func test_l04_per_epoch_eviction_floor_expires_old_ids() -> bool:
+	var s := _save()
+	var e := RequestLedger.issue_epoch(s)
+	for n in range(1, RequestLedger.MAX_RESULTS + 6):    # 69 successes: 1..5 evicted
+		RequestLedger.record(s, "%d:%d" % [e, n], {"ok": true, "reason": "", "n": n}, 1000 + n)
+	for n in range(1, 6):
+		check_eq(RequestLedger.check(s, "%d:%d" % [e, n])["state"], "expired", "evicted %d:" % n)
+	check_eq(RequestLedger.check(s, "%d:%d" % [e, 6])["state"], "replay", "oldest retained:")
+	check_eq(RequestLedger.check(s, "%d:3" % e)["state"], "expired", "a refused-and-never-applied id below the floor is also refused")
+	check_eq(RequestLedger.check(s, "%d:500" % e)["state"], "new", "above the floor: new")
+	# survives a save/split/join round trip (= a restart)
+	var parts := SplitSaveStore.split(s, "local")
+	check(parts["player"].has(RequestLedger.FIELD) and not parts["world"].has(RequestLedger.FIELD), "ledger lives in the player file")
 	var back := SplitSaveStore.join(parts["world"], parts["player"])
-	check(not RequestLedger.lookup(back, RID_A).is_empty(), "join brings it back")
+	check_eq(RequestLedger.sanitize(back), "", "clean after the round trip:")
+	check_eq(RequestLedger.check(back, "%d:2" % e)["state"], "expired", "still expired after restart:")
+	check_eq(RequestLedger.check(back, "%d:60" % e)["state"], "replay", "still replayed after restart:")
 	return true
 
 
-func test_l06_competing_requests_for_the_last_unit() -> bool:
+func test_l05_old_epochs_expire_never_become_new() -> bool:
+	var s := _save()
+	var first := RequestLedger.issue_epoch(s)
+	RequestLedger.record(s, "%d:1" % first, {"ok": true, "reason": ""}, 1000)
+	for i in RequestLedger.MAX_EPOCHS:
+		RequestLedger.issue_epoch(s)
+	check_eq(RequestLedger.check(s, "%d:1" % first)["state"], "expired", "epoch dropped from retention:")
+	check_eq(RequestLedger.check(s, "%d:2" % first)["state"], "expired", "any id of it:")
+	check_eq(s[RequestLedger.FIELD]["epochs"].size(), RequestLedger.MAX_EPOCHS, "bounded:")
+	return true
+
+
+func test_l06_sanitize_keeps_next_epoch_and_refuses_old_formats() -> bool:
+	var a := {}
+	check_eq(RequestLedger.sanitize(a), "", "missing -> empty v2, no note")
+	var v1 := {RequestLedger.FIELD: {"0123456789abcdef0123456789abcdef": {"result": {"ok": true}}}}
+	check(RequestLedger.sanitize(v1) != "", "a v1 ledger is replaced with a note")
+	check_eq(RequestLedger.check(v1, "0123456789abcdef0123456789abcdef")["state"], "bad", "old v1 ids are refused, never executed:")
+	var s := _save()
+	for i in 5:
+		RequestLedger.issue_epoch(s)
+	s[RequestLedger.FIELD]["epochs"]["junk"] = 3
+	s[RequestLedger.FIELD]["epochs"]["99"] = {"floor": 0, "results": {}}   # never issued
+	check(RequestLedger.sanitize(s).begins_with("dropped 2"), "bad epochs dropped")
+	check_eq(int(s[RequestLedger.FIELD]["next_epoch"]), 6, "next_epoch kept, so no epoch is ever reissued:")
+	return true
+
+
+func test_l07_competing_requests_for_the_last_unit() -> bool:
 	# Two eligible harvests for oak_1's LAST unit, decided strictly in order by the
-	# single-threaded session: exactly one changes state, the other is refused, and a
-	# replay of the winner's rid would be answered from the record (server side).
+	# single-threaded session (single owner, arrival order; NOT a multi-player fairness test).
 	var save := SaveSchema.create_template()
 	save["inventory"] = [{"item_id": "axe_basic", "quantity": 1}]
 	save["resources"] = {"oak_1": {"remaining": 1, "regrow_at": 0}}
@@ -75,9 +107,9 @@ func test_l06_competing_requests_for_the_last_unit() -> bool:
 	s.player_position_provider = func() -> Vector3: return Vector3(5, 0, 0)
 	s.register_node("oak_1", "oak_tree", Vector3(6, 0, 0))
 	var first := s.handle_intent({"kind": "harvest", "node_id": "oak_1"})
-	var second := s.handle_intent({"kind": "harvest", "node_id": "oak_1"})   # same instant
+	var second := s.handle_intent({"kind": "harvest", "node_id": "oak_1"})
 	check(first["ok"] and first["remaining"] == 0, "first wins: %s" % str(first))
-	check(not second["ok"] and second["reason"] == "Cooldown", "same instant: deterministic Cooldown, got %s" % str(second))
+	check(not second["ok"] and second["reason"] == "Cooldown", "same instant: Cooldown, got %s" % str(second))
 	t[0] += 5.0
 	var later := s.handle_intent({"kind": "harvest", "node_id": "oak_1"})
 	check(not later["ok"] and later["reason"] == "Depleted", "after the cooldown: Depleted, got %s" % str(later))

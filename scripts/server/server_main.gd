@@ -279,15 +279,21 @@ func network_request(peer_name: String, intent: Variant) -> Dictionary:
 	var why := network_gate(intent, peer_name, _session_owner, _stopping or session == null)
 	if why != "":
 		return {"ok": false, "reason": why}
-	# Every network intent carries a client-chosen request id that it reuses on retry.
+	# Every network intent carries a request id "<epoch>:<n>" (RequestLedger): the
+	# epoch was issued to this owner in a welcome, n is the client's; a retry reuses it.
 	var rid: Variant = intent.get("rid")
-	if not RequestLedger.valid_rid(rid):
-		return {"ok": false, "reason": "BadRequestId"}
-	var done := RequestLedger.lookup(session.save, rid)
-	if not done.is_empty():
-		done["replayed"] = true
-		print("[server] %s by %s: rid already applied, answered from the record (not executed)" % [intent["kind"], peer_name])
-		return done
+	var known := RequestLedger.check(session.save, rid)
+	match known["state"]:
+		"bad":
+			return {"ok": false, "reason": "BadRequestId"}
+		"expired":
+			print("[server] %s by %s: request id outside the retention horizon; refused, not executed" % [intent["kind"], peer_name])
+			return {"ok": false, "reason": "RequestExpired"}
+		"replay":
+			var done: Dictionary = known["result"]
+			done["replayed"] = true
+			print("[server] %s by %s: request already applied, answered from the record (not executed)" % [intent["kind"], peer_name])
+			return done
 	var r := request(intent)   # the single trusted entry (refuses ShuttingDown itself too)
 	if r["ok"] and session.dirty:
 		# the record goes into the SAME save as the change: both persist or neither does
@@ -359,7 +365,16 @@ func greet(player_name: String, in_use: Array) -> Dictionary:
 		return {"ok": false, "reason": "NameInUse"}
 	if _session_owner == "":
 		_session_owner = player_name
-	return {"ok": true, "reason": "", "owner": player_name == _session_owner}
+	var out := {"ok": true, "reason": "", "owner": player_name == _session_owner}
+	if out["owner"]:
+		# a fresh request-id epoch, saved BEFORE the client can use it
+		var e := RequestLedger.issue_epoch(session.save)
+		var saved := store.save(session.save)
+		if not saved["ok"]:
+			RequestLedger.issue_epoch(session.save)   # burn one more number; never reuse
+			return {"ok": false, "reason": "SaveFailed"}
+		out["epoch"] = e
+	return out
 
 
 ## Orderly stop: refuse new work, tell connected peers (drain), then save if anything
