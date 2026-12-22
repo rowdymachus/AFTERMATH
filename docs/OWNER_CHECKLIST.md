@@ -1,5 +1,19 @@
 # Owner checklist (when the PC is on) - about 10 minutes
 
+## Play test of the networked scene (2026-12-22, new)
+
+1. In Godot: **Project > Reload Current Project** (answer "Reload" if asked).
+2. Open `scenes/play_local.tscn` and press **F6** (not F5: that is the old standalone game).
+3. Click the window to capture the mouse. WASD walks, E uses, Esc frees the mouse.
+   Grey box to the right of the spawn view = tool rack (take the axe), tall green box to the
+   left = oak (chop), brown box ahead = sawhorse (does nothing yet).
+4. Close the window. There is no Windows stop helper yet, so the hidden server saves and ends
+   by itself about 15 s later. Starting again sooner just waits for it.
+5. Start again: the axe and wood are still there; you are back at the spawn point.
+
+Uses its own save (saves/g3_net_dev). Your old save slot_1 is never opened.
+
+
 Nothing here has been run on the owner's PC yet.
 
 Note: pressing F5 runs the **standalone** mode (the G2 single-process game). That is a

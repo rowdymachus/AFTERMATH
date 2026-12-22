@@ -31,6 +31,7 @@ const TRIES := 10
 const IDLE_MIN := 1.0
 const IDLE_MAX := 600.0
 const IDLE_DEFAULT := 60.0
+const IDLE_NO_HELPER := 15.0    ## no stop helper (Windows): the child ends sooner by itself
 const RECONNECT_TIMEOUT := 12.0
 const EXIT_MEANING := {0: "stopped", 2: "world is open in another game", 3: "world could not be loaded",
 	4: "bad arguments", 5: "lost the world lock", 6: "stop control refused (a stop request is already there, or a bad stop path)",
@@ -53,6 +54,14 @@ var _scene: NetScene
 var _drive: PlayScript
 var _greeted := false        ## welcomed on the CURRENT connection
 var _why := ""
+## Set by scenes/play_local.tscn (started from the editor, no console to read):
+var show_status := false        ## keep a failure on screen for a few seconds before exiting
+var lock_wait := 0.0            ## seconds to wait for the previous session's server to finish
+var _restart_in := -1.0
+var _exit_in := -1.0
+var _exit_code := 0
+
+signal status(text: String)     ## "" = playing
 
 
 func _ready() -> void:
@@ -65,6 +74,8 @@ func _ready() -> void:
 			"--port-base": _port = v.to_int(); i += 1
 			"--idle-stop-seconds": _idle = bounded_idle(v.to_float()); i += 1
 		i += 1
+	if not "--idle-stop-seconds" in args and not NativeStop.available():
+		_idle = IDLE_NO_HELPER
 	_quit_after_welcome = "--quit-after-welcome" in args
 	_hold = "--hold" in args
 	var di := args.find("--test-drive")
@@ -81,7 +92,7 @@ static func bounded_idle(seconds: float) -> float:
 func _start_child() -> void:
 	var project := ProjectSettings.globalize_path("res://").trim_suffix("/")
 	var world := ClientStopRequest.world_dir()
-	var child_args := ["--headless", "--path", project, "--", "--server", "--world", world,
+	var child_args := ["--headless", "--path", project, "res://scenes/main.tscn", "--", "--server", "--world", world,
 		"--port", str(_port), "--idle-stop-seconds", str(_idle)]
 	_pid = OS.create_process(OS.get_executable_path(), child_args)
 	_since_start = 0.0
@@ -96,6 +107,16 @@ func _child_code() -> int:
 func _process(delta: float) -> void:
 	_t += delta
 	_since_start += delta
+	if _exit_in > 0.0:
+		_exit_in -= delta
+		if _exit_in <= 0.0:
+			get_tree().quit(_exit_code)
+		return
+	if _restart_in > 0.0:
+		_restart_in -= delta
+		if _restart_in <= 0.0:
+			_start_child()
+		return
 	match _phase:
 		"starting", "playing", "reconnecting":
 			_tick_connection(delta)
@@ -117,8 +138,19 @@ func _tick_connection(delta: float) -> void:
 			_port += 1
 			_start_child()
 			return
-		print("[launcher] server %s (exit %d: %s); not playing, no local fallback" % [
-			"could not start" if not _welcomed else "stopped", code, EXIT_MEANING.get(code, "unexpected")])
+		if _phase == "starting" and code == 2 and _t < lock_wait:
+			print("[launcher] the world is still in use (previous session finishing?); trying again")
+			status.emit("The last session is still saving. Starting in a moment...")
+			_restart_in = 2.0
+			return
+		var text := "server %s (exit %d: %s); not playing, no local fallback" % [
+			"could not start" if not _welcomed else "stopped", code, EXIT_MEANING.get(code, "unexpected")]
+		print("[launcher] ", text)
+		if show_status:
+			status.emit("Sorry, the " + text)
+			_exit_in = 8.0
+			_exit_code = 9
+			return
 		get_tree().quit(9)
 		return
 	if _net == null:
@@ -160,6 +192,7 @@ func _tick_connection(delta: float) -> void:
 						_scene.send.connect(func(msg: Dictionary) -> void: if _net != null: _net.send(msg))
 						add_child(_scene)
 					_scene.on_welcome(m)
+					status.emit("")
 				elif _greeted and _scene != null and m["type"] in ["correct", "result"]:
 					_scene.on_message(m)
 				elif m["type"] == "refuse":
@@ -202,8 +235,12 @@ func _run_drive(delta: float) -> void:
 
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_WM_CLOSE_REQUEST and _phase != "stopping":
-		_begin_stop("quit")
+	if what != NOTIFICATION_WM_CLOSE_REQUEST or _phase == "stopping":
+		return
+	if _exit_in > 0.0 or _restart_in > 0.0:
+		get_tree().quit(9)       # no child of ours is running
+		return
+	_begin_stop("quit")
 
 
 func _begin_stop(why: String) -> void:

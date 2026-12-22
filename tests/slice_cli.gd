@@ -82,7 +82,11 @@ func _load_main() -> Node:
 ## are allowed again. A raw position change would be judged as impossible movement.
 func _tp(main: Node, at: Vector3) -> void:
 	main.world.teleport_player(at)
-	await create_timer(MovementRules.CONFIG["spawn_grace_seconds"] + 0.25).timeout
+	# real time, like the game's own clock: a SceneTree timer counts frame time, which runs
+	# ahead after a slow start-up frame, and then the first action was refused with "Grace"
+	var until := Time.get_ticks_msec() + int((MovementRules.CONFIG["spawn_grace_seconds"] + 0.25) * 1000.0)
+	while Time.get_ticks_msec() < until:
+		await physics_frame
 
 
 ## Stand at `at`, look at `target` (camera ray), wait for physics to settle.
