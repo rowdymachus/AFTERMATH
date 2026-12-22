@@ -28,6 +28,10 @@ const REASONS: Dictionary = {
 	"Suspicious": "wait a moment",
 	"NothingThere": "nothing to use there",
 	"UnknownStructure": "no wall there",
+	"NotAvailable": "not possible yet",
+	"WrongSession": "someone else is playing here",
+	"ShuttingDown": "the server is stopping",
+	"RateLimited": "too fast, slow down",
 	"BadIntent": "invalid action",
 	"BadPosition": "invalid position",
 	"BadRotation": "invalid rotation",
@@ -37,6 +41,7 @@ var _inv := Label.new()
 var _hint := Label.new()
 var _msg := Label.new()
 var _help := Label.new()
+var _help_text := "WASD move · mouse look · Space jump · E use · B build · click place · R rotate · X dismantle · F5 save"
 
 
 static func reason_text(reason: String) -> String:
@@ -51,18 +56,24 @@ func _ready() -> void:
 	_msg.position = Vector2(16, 80)
 	_help.position = Vector2(16, 120)
 	_help.modulate = Color(1, 1, 1, 0.6)
-	_help.text = "WASD move · mouse look · Space jump · E use · B build · click place · R rotate · X dismantle · F5 save"
+	_help.text = _help_text
 	var cross := Label.new()
 	cross.text = "+"
 	cross.set_anchors_preset(Control.PRESET_CENTER)
 	add_child(cross)
 
 
-func bind(world: WorldAdapter, player: PlayerController = null) -> void:
-	world.inventory_changed.connect(show_inventory)
-	world.message.connect(show_message)
+func set_help(t: String) -> void:
+	_help_text = t
+	_help.text = t
+
+
+## Any source with these signals: WorldAdapter + PlayerController (standalone) or NetScene.
+func bind(world: Node, player: Node = null) -> void:
+	world.connect("inventory_changed", show_inventory)
+	world.connect("message", show_message)
 	if player != null:
-		player.hint_changed.connect(func(t: String) -> void: _hint.text = t)
+		player.connect("hint_changed", func(t: String) -> void: _hint.text = t)
 
 
 func show_message(t: String) -> void:

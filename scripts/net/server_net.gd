@@ -36,7 +36,7 @@ func open(p: int) -> String:
 		host = null
 		return "could not listen on %s:%d (error %d)" % [BIND_ADDRESS, p, err]
 	port = p
-	print("[net] listening on %s:%d (hello/welcome only)" % [BIND_ADDRESS, p])
+	print("[net] listening on %s:%d (loopback DEV)" % [BIND_ADDRESS, p])
 	return ""
 
 

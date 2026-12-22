@@ -367,7 +367,18 @@ If the save cannot be loaded the game does not start and writes nothing.
   as an unprivileged user (one root-only ownership case), including three races
   (parent flip x400, entry flip x400, concurrent requesters x50). Planted bugs caught.
 - ~~The Godot stop path does NOT use it yet, so the stop path is still NOT race-free.~~
-- Wired in 2026-12-20e (`scripts/net/native_stop.gd`, `NativeStop`). AFTERMATH_STOP_MODE:
+- **Default changed 2026-12-22 (ChatGPT review): native-required, fail closed.** The `auto`
+  mode described just below no longer exists; an unknown mode counts as `native`.
+  `AFTERMATH_STOP_MODE=fallback` is the only way to the weaker GDScript path (developer/test,
+  always labelled NOT race-free). Helper missing: the client refuses the request
+  (NativeUnavailable); a server starts only if it has its own graceful end (idle stop or
+  run time), prints "stop control UNAVAILABLE", refuses a stop entry and never consumes it;
+  with no such end it exits 6. A custom --stop-file is refused the same way.
+  So on Windows today: no graceful stop request. The local child server ends by its idle stop.
+- Guarantee, exact wording: operations are pinned to the opened parent folder and cannot be
+  redirected through a symlink during the helper operation; a parent rename/replacement is
+  detected and reported, not prevented. The lifecycle as a whole is not called race-free.
+- *(History, 2026-12-20e:)* Wired in 2026-12-20e (`scripts/net/native_stop.gd`, `NativeStop`). AFTERMATH_STOP_MODE:
   `auto` (default) = helper when its probe succeeds, else the GDScript path, which is
   printed as "GDScript fallback: NOT race-free"; `native` = helper required, otherwise the
   server exits 6 before touching the world and the client refuses (NativeUnavailable);
@@ -385,6 +396,31 @@ If the save cannot be loaded the game does not start and writes nothing.
 - Evidence through Godot: tests/stop_race_native.sh (12 checks; the race window comes
   from the TEST build `stopctl_testhooks`, which build.sh proves is absent from
   `stopctl`). tests/stop_race.sh is pinned to `fallback` and documents that path.
+
+## The playable networked scene (2026-12-22, DEV, loopback)
+
+`godot --path <project> -- --client --play-local`: LocalPlay starts its own child server and,
+once welcomed by THAT child (pid checked), shows `NetScene`.
+
+- **Input only.** Keyboard/mouse -> `ClientMotion` -> `move {n, dir, ms}`, at most 20/s (the
+  server allows 30/s). The shown position is the server's last answer plus the unanswered
+  inputs replayed with the same pure rule (`ServerMotion.advance`). Every `correct` replaces
+  the base position. After 10 unanswered inputs (~0.5 s) the client stops and waits.
+- **Actions.** E sends the two already approved intents (`take_tool`, `harvest`) with a
+  server-issued request id; the pack shows only what the server reported. No jump, building,
+  crafting or saving in this scene.
+- **Connection lost, child alive:** reconnect to the same child for up to 12 s (same
+  position; the pack comes from the new welcome). An action whose reply was lost is not
+  resent; the new welcome shows what really happened. **Child gone:** reported, exit 9, never
+  restarted, no local rules.
+- **Closing the window** stops the child through the native stop request, then exits. No
+  helper: the stop is refused and reported, the child is left running (exit 12), never killed.
+- Boundary test B03 now scans every file in scripts/client except the standalone
+  player_controller.gd. `Greybox` holds the shared temporary art. The standalone G2 scene
+  (main.gd) still exists and still moves locally.
+- Evidence: unit M01-M06; `tests/play_scene.sh` (real processes, scripted input at the point
+  where the keyboard is read); `tests/window_input.sh` (real window, real key/mouse events on
+  a Linux virtual screen; not a human play test, not Windows).
 
 ## Stop-request replacement races (closed 2026-12-20)
 

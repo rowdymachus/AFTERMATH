@@ -67,6 +67,16 @@ static func step(state: Dictionary, n: int, dir: Vector2, ms: int, now: float) -
 		return out
 	state["credit"] = float(state["credit"]) - dt
 	var from: Vector3 = state["pos"]
+	state["pos"] = advance(from, dir, dt)
+	out["ok"] = true
+	out["pos"] = state["pos"]
+	out["moved"] = from.distance_to(state["pos"])
+	return out
+
+
+## The pure motion rule: walk from `from` along `dir` for `dt` seconds, with colliders and
+## bounds. The server is the only authority; the client uses the same rule to PREDICT.
+static func advance(from: Vector3, dir: Vector2, dt: float) -> Vector3:
 	var d := dir.normalized() * minf(dir.length(), 1.0) if dir.length() > 0.0 else Vector2.ZERO
 	var total := d * WALK_SPEED * dt
 	# Sub-steps no longer than MAX_SUBSTEP (< the smallest collider radius + player radius),
@@ -86,8 +96,4 @@ static func step(state: Dictionary, n: int, dir: Vector2, ms: int, now: float) -
 				var back: Vector2 = prev - c[0]
 				var nrm: Vector2 = off.normalized() if off.length() > 0.0001 else (back.normalized() if back.length() > 0.0001 else Vector2(1, 0))
 				p = c[0] + nrm * min_d
-	state["pos"] = Vector3(p.x, 0.0, p.y)
-	out["ok"] = true
-	out["pos"] = state["pos"]
-	out["moved"] = Vector2(from.x, from.z).distance_to(p)
-	return out
+	return Vector3(p.x, 0.0, p.y)

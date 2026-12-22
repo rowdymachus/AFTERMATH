@@ -9,7 +9,7 @@ extends Node
 ## (SplitSaveStore is inert in this role). This script and everything it uses must not
 ## reference the store, the save backend, GameSession or WorldAdapter;
 ## tests/unit/test_server_boundary.gd scans for that.
-## Network: hello/welcome only. No gameplay is sent. The key is a random per-run dev key
+## Network: with --port only hello/welcome; --play-local runs the playable scene. The key is a random per-run dev key
 ## for now (identity key files come with the next step; see ARCHITECTURE).
 ## Exit codes: 0 ok, 4 role refused, 9 refused or disconnected before welcome,
 ## 10 could not connect within CONNECT_TIMEOUT.

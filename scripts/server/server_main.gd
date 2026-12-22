@@ -45,7 +45,7 @@ var _session_owner := ""
 const NETWORK_INTENTS := ["harvest", "take_tool"]
 var _deadline := -1.0
 var _stop_file := ""
-var _stop_ctl := {"use": "fallback", "label": NativeStop.FALLBACK_LABEL}
+var _stop_ctl := {"use": "refuse", "label": "not decided yet"}
 var _heartbeat_left := SplitSaveStore.LOCK_HEARTBEAT_SECONDS
 var _stopping := false
 var _draining := false
@@ -59,6 +59,7 @@ var _idle_stop := 0.0
 var _idle_for := 0.0
 var _consume_delay := 0.0     ## test-only window between checking and removing the stop request
 var _stop_poll_left := 0.0
+var _refusal_logged := false
 const STOP_POLL_SECONDS := 0.2
 
 
@@ -146,17 +147,22 @@ func _ready() -> void:
 	if present != "none":
 		_exit(6, "a stop request (%s) is already at %s; it was left in place. Remove it to start." % [present, _stop_file])
 		return
-	# Who removes the request at the end: the native helper (canonical path only) or the
-	# GDScript path, which is reported as NOT race-free. Mode: AFTERMATH_STOP_MODE.
+	# Who removes the request at the end: the native helper (canonical path only), or the
+	# GDScript path when AFTERMATH_STOP_MODE=fallback asks for it (labelled NOT race-free).
+	# Without the helper stop requests are refused: such a server may only start if it has
+	# its own graceful end (idle stop or run time); it never consumes a stop entry.
 	_stop_ctl = NativeStop.decide()
 	if _stop_ctl["use"] == "native" and a["stop_file"] != "":
 		# the helper only knows "<world>.stop"; a custom path cannot use it
-		_stop_ctl = {"use": "refuse", "label": "a custom --stop-file cannot use the native helper"} if NativeStop.mode() == "native" \
-			else {"use": "fallback", "label": NativeStop.FALLBACK_LABEL + " (custom --stop-file)"}
+		_stop_ctl = {"use": "refuse", "label": "a custom --stop-file cannot use the native helper"}
 	if _stop_ctl["use"] == "refuse":
-		_exit(6, "stop control refused: " + _stop_ctl["label"] + " (AFTERMATH_STOP_MODE=native)")
-		return
-	print("[server] stop control ok: %s [%s]" % [_stop_file, _stop_ctl["label"]])
+		var ends_itself: bool = a["run_seconds"] > 0.0 or (a["port"] != 0 and a["idle_stop_seconds"] > 0.0)
+		if not ends_itself:
+			_exit(6, "stop control refused: " + _stop_ctl["label"] + ", and no --idle-stop-seconds or --run-seconds to end by")
+			return
+		print("[server] stop control UNAVAILABLE: %s; stop requests are refused (NativeUnavailable), this server ends only by idle stop or run time" % _stop_ctl["label"])
+	else:
+		print("[server] stop control ok: %s [%s]" % [_stop_file, _stop_ctl["label"]])
 	if a["test_startup_delay"] > 0.0: # test-only: widens the window after the check
 		OS.delay_msec(int(a["test_startup_delay"] * 1000.0))
 	var now := int(Time.get_unix_time_from_system())
@@ -190,8 +196,7 @@ func _ready() -> void:
 	for gid in HeartlandLayout.GIVERS:
 		session.register_giver(gid, HeartlandLayout.GIVERS[gid])
 	session.register_spawn(HeartlandLayout.SPAWN)
-	# Server-held player position. Movement over the network is NOT approved, so the
-	# player stays where the server put them (spawn). Clients cannot change it.
+	# Server-held player position: clients send inputs, ServerMotion moves it.
 	var start_pos := HeartlandLayout.SPAWN
 	if a["test_player_pos"] != "": # DEV/test fixture only: a server-side position
 		var parts: PackedStringArray = a["test_player_pos"].split(",")
@@ -259,7 +264,11 @@ func _process(delta: float) -> void:
 	if _stop_poll_left <= 0.0:
 		_stop_poll_left = STOP_POLL_SECONDS
 		if stop_entry(_stop_file) != "none":
-			stop_now = true
+			if _stop_ctl["use"] != "refuse":
+				stop_now = true
+			elif not _refusal_logged:
+				_refusal_logged = true
+				print("[server] stop request refused: NativeUnavailable (left in place, not consumed): ", _stop_file)
 	if net != null and _idle_stop > 0.0:
 		_idle_for = _idle_for + delta if net.peer_count() == 0 else 0.0
 		if _idle_for >= _idle_stop:
@@ -449,7 +458,11 @@ func _finish_shutdown() -> void:
 		if not r["ok"]:
 			problems.append("final save failed: %s" % r.get("reason", ""))
 	store.release_lock()
-	var why_kept := _consume_native() if _stop_ctl["use"] == "native" else consume_stop_request(_stop_file, _consume_delay)
+	var why_kept := ""
+	match _stop_ctl["use"]:
+		"native": why_kept = _consume_native()
+		"fallback": why_kept = consume_stop_request(_stop_file, _consume_delay)
+		_: pass   # refused control: a stop entry is never touched
 	if why_kept != "":
 		problems.append(why_kept)
 	if problems.is_empty():

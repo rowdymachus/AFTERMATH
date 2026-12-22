@@ -1,0 +1,8 @@
+  PASS baseline: empty request directory consumed, exit 0
+  PASS swapped for a non-empty directory: content kept, exit 7
+  PASS swapped for a symlink to an empty directory: victim kept, link kept, exit 7
+  PASS parent swapped for a symlink: nothing removed through it, exit 7
+  PASS request file swapped for a symlink: target kept, exit 7 (kind changed)
+  PASS client: parent swapped mid-request -> ParentChanged reported; at most one empty dir at the target, no file written
+  PASS client: request path became a symlink -> Exists, target not created
+STOP RACE: PASS

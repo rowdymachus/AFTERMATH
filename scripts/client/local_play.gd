@@ -3,7 +3,7 @@ extends Node
 ## Client-side launcher for single-player over the real network path (lifecycle spec v0,
 ## G3 design page). Started by ClientMain with:
 ##   godot --path <project> -- --client --play-local [--name N] [--port-base P]
-##        [--quit-after-welcome | --hold] [--idle-stop-seconds S]
+##        [--quit-after-welcome | --hold] [--test-drive STEPS] [--idle-stop-seconds S]
 ## It starts ONE child server process on the DEV world (ClientStopRequest.WORLD), waits
 ## until it is welcomed, and stops the child gracefully at the end. Rules:
 ##   - the client never opens world files and never falls back to standalone, whatever
@@ -13,14 +13,20 @@ extends Node
 ##     running then is LEFT running (never killed: a kill is the crash path)
 ##   - a welcome counts only if it comes from OUR child (server_pid matches); a stop
 ##     request is only created for our own running child
-## No gameplay is sent: hello/welcome only.
+##   - after the welcome the playable scene (NetScene) runs: inputs go out, the server's
+##     positions and results come back; the client decides nothing
+##   - connection lost while our child still runs: reconnect to the SAME child (pid checked
+##     again) for up to RECONNECT_TIMEOUT; child gone: report and exit, never restart it
+##   - stop requests need the native helper (NativeStop). Without it the request is
+##     refused (NativeUnavailable): the child is left running and ends by its idle stop
 ## Exit codes: 0 clean, 7 server stopped incomplete, 9 server refused / stopped / could
 ## not start, 11 not ready in time (stop requested), 12 server still running after the
-## stop wait (left running).
+## stop wait or stop refused (left running).
 
 const READY_TIMEOUT := 15.0
 const STOP_WAIT := 10.0
 const TRIES := 10
+const RECONNECT_TIMEOUT := 12.0
 const EXIT_MEANING := {0: "stopped", 2: "world is open in another game", 3: "world could not be loaded",
 	4: "bad arguments", 5: "lost the world lock", 6: "stop control refused (a stop request is already there, or a bad stop path)",
 	7: "stopped but incomplete", 8: "port in use"}
@@ -37,7 +43,11 @@ var _t := 0.0
 var _since_start := 0.0
 var _retry_in := 0.3
 var _welcomed := false
-var _phase := "starting"     # starting -> playing -> stopping
+var _phase := "starting"     # starting -> playing <-> reconnecting -> stopping
+var _scene: NetScene
+var _drive: PlayScript
+var _greeted := false        ## welcomed on the CURRENT connection
+var _why := ""
 
 
 func _ready() -> void:
@@ -52,6 +62,10 @@ func _ready() -> void:
 		i += 1
 	_quit_after_welcome = "--quit-after-welcome" in args
 	_hold = "--hold" in args
+	var di := args.find("--test-drive")
+	if di >= 0 and di + 1 < args.size():
+		_drive = PlayScript.new(args[di + 1])
+	get_tree().auto_accept_quit = false   # closing the window stops the server first
 	_start_child()
 
 
@@ -74,8 +88,10 @@ func _process(delta: float) -> void:
 	_t += delta
 	_since_start += delta
 	match _phase:
-		"starting", "playing":
+		"starting", "playing", "reconnecting":
 			_tick_connection(delta)
+			if _phase == "playing" and _drive != null:
+				_run_drive(delta)
 		"stopping":
 			_tick_stopping(delta)
 
@@ -109,7 +125,7 @@ func _tick_connection(delta: float) -> void:
 				_net.send({"type": "hello", "name": _name, "key": key})
 			"message":
 				var m: Dictionary = ev["msg"]
-				if m["type"] == "welcome" and not _welcomed:
+				if m["type"] == "welcome" and not _greeted:
 					# Only OUR child counts. Something else may already listen on this
 					# port (found by tests/lifecycle.sh: the client was welcomed by a
 					# foreign server and then asked the wrong world to stop).
@@ -121,26 +137,64 @@ func _tick_connection(delta: float) -> void:
 						_net = null
 						_retry_in = 0.5
 						return
+					print("[client] %s as %s by the local server (pid %d, port %d)" % ["welcomed back" if _welcomed else "welcomed",
+						str(m.get("name")), _pid, _port])
 					_welcomed = true
+					_greeted = true
 					_phase = "playing"
-					print("[client] welcomed as %s by the local server (pid %d, port %d)" % [str(m.get("name")), _pid, _port])
 					if _quit_after_welcome:
 						_begin_stop("quit")
 						return
+					if _scene == null:
+						_scene = NetScene.new()
+						_scene.name = "NetScene"
+						_scene.send.connect(func(msg: Dictionary) -> void: if _net != null: _net.send(msg))
+						add_child(_scene)
+					_scene.on_welcome(m)
+				elif _greeted and _scene != null and m["type"] in ["correct", "result"]:
+					_scene.on_message(m)
 				elif m["type"] == "refuse":
 					print("[client] refused: ", str(m.get("reason")))
 			"disconnected":
 				_net.close()
 				_net = null
-				if _welcomed:
-					print("[client] disconnected from the local server; waiting for it to finish")
-					_phase = "stopping"
-					_t = 0.0
+				if _greeted:
+					_lost("disconnected")
 					return
-				_retry_in = 0.5      # server not listening yet: try again
+				_retry_in = 0.5      # server not listening yet (or still busy): try again
 	if _phase == "starting" and _since_start > READY_TIMEOUT:
 		print("[launcher] server not ready after %.0f s" % READY_TIMEOUT)
 		_begin_stop("timeout")
+	elif _phase == "reconnecting" and _t > RECONNECT_TIMEOUT:
+		print("[launcher] could not reconnect within %.0f s" % RECONNECT_TIMEOUT)
+		_begin_stop("lost")
+
+
+## The connection is gone but our child may still run: keep the scene, try again.
+func _lost(how: String) -> void:
+	print("[client] connection to the local server lost (%s); reconnecting" % how)
+	_greeted = false
+	_phase = "reconnecting"
+	_t = 0.0
+	_retry_in = 0.3
+	_scene.on_lost()
+
+
+func _run_drive(delta: float) -> void:
+	match _drive.tick(_scene, delta):
+		"quit":
+			_begin_stop("quit")
+		"close":
+			get_tree().root.propagate_notification(NOTIFICATION_WM_CLOSE_REQUEST)
+		"drop":
+			_net.close()
+			_net = null
+			_lost("test drop")
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST and _phase != "stopping":
+		_begin_stop("quit")
 
 
 func _begin_stop(why: String) -> void:
@@ -151,7 +205,15 @@ func _begin_stop(why: String) -> void:
 	print("[launcher] stop requested (%s): created=%s %s via=%s" % [why, r["created"], r["reason"], r.get("via", "?")])
 	_phase = "stopping"
 	_t = 0.0
-	set_meta("why", why)
+	_why = why
+	if _scene != null:
+		_scene.online = false
+	if r["reason"] == "NativeUnavailable":
+		print("[launcher] stop refused: the native stop helper is not available here. Server pid %d is left running (not killed); it saves and ends by itself after %.0f s without a player" % [_pid, _idle])
+		if _net != null:
+			_net.close()
+			_net = null
+		get_tree().quit(11 if why == "timeout" else 12)
 
 
 func _tick_stopping(_delta: float) -> void:
@@ -162,10 +224,10 @@ func _tick_stopping(_delta: float) -> void:
 		if _net != null:
 			_net.close()
 		print("[launcher] server exited %d (%s)" % [code, EXIT_MEANING.get(code, "unexpected")])
-		if get_meta("why", "") == "timeout":
+		if _why == "timeout":
 			get_tree().quit(11)
-		elif not has_meta("why"):
-			get_tree().quit(9)      # the server went away on its own
+		elif _why == "lost":
+			get_tree().quit(9)
 		else:
 			get_tree().quit(0 if code == 0 else (7 if code == 7 else 9))
 		return

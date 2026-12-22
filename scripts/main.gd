@@ -39,8 +39,8 @@ func _ready() -> void:
 	if not StoreAuthority.claim("standalone"):
 		print("[main] refused: process role is already '%s'" % StoreAuthority.role())
 		return
-	_environment()
-	_ground()
+	Greybox.environment(self)
+	Greybox.ground(self, WorldAdapter.LAYER_GROUND)
 	world = WorldAdapter.new()
 	world.name = "World"
 	add_child(world)
@@ -54,71 +54,12 @@ func _ready() -> void:
 		player.set_physics_process(false)
 		return
 	world.register_spawn(SPAWN)
-	world.register_fixture("node", "oak_1", "oak_tree", _fixture("oak_1", "node_id", TREE_POS, Vector3(0.8, 4, 0.8), Color8(70, 110, 50)))
-	world.register_fixture("station", "saw_1", "sawhorse", _fixture("saw_1", "station_id", SAW_POS, Vector3(1.6, 0.9, 0.6), Color8(150, 110, 70)))
-	world.register_fixture("giver", "rack_1", "", _fixture("rack_1", "giver_id", RACK_POS, Vector3(1.2, 1.6, 0.4), Color8(90, 90, 100)))
-
-
-func _environment() -> void:
-	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-50, 30, 0)
-	sun.shadow_enabled = true
-	add_child(sun)
-	var env := WorldEnvironment.new()
-	env.environment = Environment.new()
-	env.environment.background_mode = Environment.BG_COLOR
-	env.environment.background_color = Color8(170, 190, 210)
-	env.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.environment.ambient_light_color = Color(0.6, 0.6, 0.6)
-	add_child(env)
-
-
-func _ground() -> void:
-	var body := StaticBody3D.new()
-	body.name = "Ground"
-	body.collision_layer = WorldAdapter.LAYER_GROUND
-	body.collision_mask = 0
-	var col := CollisionShape3D.new()
-	var shape := BoxShape3D.new()
-	shape.size = Vector3(80, 1, 80)
-	col.shape = shape
-	col.position.y = -0.5
-	body.add_child(col)
-	var mesh := MeshInstance3D.new()
-	var plane := PlaneMesh.new()
-	plane.size = Vector2(80, 80)
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color8(96, 120, 70)
-	plane.material = mat
-	mesh.mesh = plane
-	body.add_child(mesh)
-	add_child(body)
-
-
-func _fixture(id: String, meta_key: String, pos: Vector3, size: Vector3, color: Color) -> StaticBody3D:
-	var body := StaticBody3D.new()
-	body.name = id
-	body.collision_layer = WorldAdapter.LAYER_FIXTURE
-	body.collision_mask = 0
-	body.set_meta(meta_key, id)
-	body.position = pos
-	var col := CollisionShape3D.new()
-	var shape := BoxShape3D.new()
-	shape.size = size
-	col.shape = shape
-	col.position.y = size.y / 2.0
-	body.add_child(col)
-	var mesh := MeshInstance3D.new()
-	var bm := BoxMesh.new()
-	bm.size = size
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = color
-	bm.material = mat
-	mesh.mesh = bm
-	mesh.position.y = size.y / 2.0
-	body.add_child(mesh)
-	add_child(body)
-	return body
+	for f in Greybox.FIXTURES:
+		var body := Greybox.fixture(self, f, WorldAdapter.LAYER_FIXTURE)
+		match f[1]:
+			"node_id": world.register_fixture("node", f[0], "oak_tree", body)
+			"station_id": world.register_fixture("station", f[0], "sawhorse", body)
+			"giver_id": world.register_fixture("giver", f[0], "", body)
 
 
 func _player() -> PlayerController:

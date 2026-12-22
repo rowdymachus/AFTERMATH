@@ -44,7 +44,12 @@ func test_b03_client_code_has_no_path_to_the_store() -> bool:
 	# The networked client (ClientMain and anything under scripts/net/client*) must not
 	# mention the store, the backend, the session, the world adapter, or file access.
 	var forbidden := ["SplitSaveStore", "LocalSaveBackend", "GameSession", "WorldAdapter", "FileAccess", "DirAccess", "_set_role_for_tests"]
-	var files: Array = ["res://scripts/client/client_main.gd", "res://scripts/client/local_play.gd"]
+	# everything in scripts/client except the standalone player controller
+	var files: Array = []
+	for f in DirAccess.get_files_at("res://scripts/client"):
+		if f.ends_with(".gd") and f != "player_controller.gd":
+			files.append("res://scripts/client/" + f)
+	check(files.size() >= 7, "client files scanned: %d" % files.size())
 	for f in DirAccess.get_files_at("res://scripts/net"):
 		if f.begins_with("client") and f.ends_with(".gd"):
 			files.append("res://scripts/net/" + f)

@@ -1,0 +1,5 @@
+  PASS mouse look + W + E: walked to the rack and took the axe
+  PASS mouse look + W + E: walked to the oak and chopped it
+  PASS no errors in the log
+  PASS client gone: its server stopped by itself when idle
+WINDOW INPUT: PASS

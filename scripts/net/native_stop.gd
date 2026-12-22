@@ -6,22 +6,21 @@ extends RefCounted
 ## (see tools/stopctl/stopctl.c). It is given ONLY the world directory; it derives
 ## "<world>.stop" itself. Nothing here builds a path for it.
 ##
-## Mode (environment AFTERMATH_STOP_MODE):
-##   auto      (default) use the helper when its probe succeeds; otherwise the GDScript
-##             path, which is labelled NOT race-free everywhere it is reported
-##   native    the helper is REQUIRED: if it is missing or unsupported, stop requests are
-##             refused (fail closed) and the server will not start
-##   fallback  always the GDScript path (tests / comparison); NOT race-free
+## Mode (environment AFTERMATH_STOP_MODE). Changed 2026-12-22 (ChatGPT review): the
+## default FAILS CLOSED; the old "auto" mode (silent choice of the weaker path) is gone.
+##   native    (default, and any unknown value) the helper is REQUIRED: if it is missing or
+##             unsupported, stop requests are refused (NativeUnavailable) and never consumed
+##   fallback  explicit developer/test override: the GDScript path, always labelled
+##             NOT race-free. Never chosen by itself.
 ## Helper location: environment AFTERMATH_STOPCTL, else res://tools/stopctl/build/stopctl.
-## Windows: there is no helper build; "auto" falls back, "native" refuses.
+## Windows: there is no helper build, so stop requests are refused there by default.
 
-const RACE_FREE_LABEL := "native stopctl (fd-relative, no-follow)"
+const NATIVE_LABEL := "native stopctl (fd-relative, no-follow)"
 const FALLBACK_LABEL := "GDScript fallback: NOT race-free"
 
 
 static func mode() -> String:
-	var m := OS.get_environment("AFTERMATH_STOP_MODE")
-	return m if m in ["auto", "native", "fallback"] else "auto"
+	return "fallback" if OS.get_environment("AFTERMATH_STOP_MODE") == "fallback" else "native"
 
 
 static func helper_path() -> String:
@@ -44,14 +43,11 @@ static func available() -> bool:
 
 ## -> {"use": "native"|"fallback"|"refuse", "label": String}
 static func decide() -> Dictionary:
-	var m := mode()
-	if m == "fallback":
+	if mode() == "fallback":
 		return {"use": "fallback", "label": FALLBACK_LABEL}
 	if available():
-		return {"use": "native", "label": RACE_FREE_LABEL}
-	if m == "native":
-		return {"use": "refuse", "label": "native stop helper required but unavailable"}
-	return {"use": "fallback", "label": FALLBACK_LABEL}
+		return {"use": "native", "label": NATIVE_LABEL}
+	return {"use": "refuse", "label": "native stop helper required but unavailable"}
 
 
 ## -> {"code": int, "word": String}; word is the helper's one-word outcome.

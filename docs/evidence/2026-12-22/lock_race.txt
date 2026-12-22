@@ -1,0 +1,25 @@
+free_lock: contenders=8 won=1 held_after_3s=1
+  RACE p1 WON  
+  RACE p1 still_holds=true
+  RACE p2 LOST LockedByOther OwnerUnknown
+  RACE p3 LOST LockedByOther OwnerUnknown
+  RACE p4 LOST LockedByOther OwnerUnknown
+  RACE p5 LOST LockedByOther OwnerUnknown
+  RACE p6 LOST LockedByOther OwnerUnknown
+  RACE p7 LOST LockedByOther OwnerUnknown
+  RACE p8 LOST LockedByOther Alive
+dead_owner_takeover: contenders=8 won=1 held_after_3s=1
+  RACE p1 LOST LockRace TakeoverInProgress
+  RACE p2 LOST LockRace TakeoverInProgress
+  RACE p3 LOST LockRace TakeoverInProgress
+  RACE p4 LOST LockRace TakeoverInProgress
+  RACE p5 WON  
+  RACE p5 still_holds=true
+  RACE p6 LOST LockRace TakeoverInProgress
+  RACE p7 LOST LockRace TakeoverInProgress
+  RACE p8 LOST LockRace TakeoverInProgress
+frozen_owner: attempts=16 won=0 lost_alive=16
+  HOLD holder still_holds=true
+frozen_mid_write: during_freeze won=0 (must be 0); writer: WRITER SAVED ok=true
+  after the writer died: CHECK after WON took_over=true state=4 planks 1 walls
+LOCK RACE: PASS

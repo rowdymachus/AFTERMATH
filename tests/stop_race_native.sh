@@ -70,20 +70,31 @@ wait $CP
 [ -d "$SAVES.real/g3_net_dev.stop" ] && grep -q "created=true reason=ParentChanged via=native" "$T/cl.log" && ok "client: created in the pinned original folder and reported ParentChanged" || bad "client report: $(grep 'stop request' "$T/cl.log")"
 rm -f "$SAVES"; mv "$SAVES.real" "$SAVES"; rmdir "$SAVES/g3_net_dev.stop" 2>/dev/null
 
-# 5. fail closed: native required but the helper is missing -> server refuses to start,
-#    client refuses the request (no fallback)
+# 5. fail closed BY DEFAULT (no mode set at all): helper missing -> a server with no other
+#    graceful end does not start; the client refuses the request; nothing falls back
+unset AFTERMATH_STOP_MODE
 case_setup missing
-AFTERMATH_STOPCTL="$T/nope/stopctl" timeout 20 "$GODOT" --headless --path "$ROOT" -- --server --world "$W" --run-seconds 3 > "$C.log" 2>&1; c=$?
-[ $c -eq 6 ] && grep -q "native stop helper required but unavailable" "$C.log" && [ ! -e "$W" ] && ok "native required, helper missing: server exit 6 before touching the world" || bad "missing helper server: $c $(tail -1 "$C.log")"
-AFTERMATH_STOPCTL="$T/nope/stopctl" XDG_DATA_HOME="$H" HOME="$T/h" "$GODOT" --headless --path "$ROOT" -- --client --request-stop-only > "$T/cl3.log" 2>&1
-grep -q "created=false reason=NativeUnavailable via=none" "$T/cl3.log" && [ ! -e "$SAVES/g3_net_dev.stop" ] && ok "native required, helper missing: client refuses, nothing created" || bad "missing helper client: $(grep 'stop request' "$T/cl3.log")"
+AFTERMATH_STOPCTL="$T/nope/stopctl" timeout 20 "$GODOT" --headless --path "$ROOT" -- --server --world "$W" > "$C.log" 2>&1; c=$?
+[ $c -eq 6 ] && grep -q "native stop helper required but unavailable" "$C.log" && [ ! -e "$W" ] && ok "default, helper missing: server exit 6 before touching the world" || bad "missing helper server: $c $(tail -1 "$C.log")"
+AFTERMATH_STOPCTL="$T/nope/stopctl" XDG_DATA_HOME="$H" HOME="$T/h" timeout 20 "$GODOT" --headless --path "$ROOT" -- --client --request-stop-only > "$T/cl3.log" 2>&1
+grep -q "created=false reason=NativeUnavailable via=none" "$T/cl3.log" && [ ! -e "$SAVES/g3_net_dev.stop" ] && ok "default, helper missing: client refuses, nothing created" || bad "missing helper client: $(grep 'stop request' "$T/cl3.log")"
 
-# 6. auto mode without the helper falls back AND says so (never claims race-free)
-case_setup auto
-AFTERMATH_STOP_MODE=auto AFTERMATH_STOPCTL="$T/nope/stopctl" "$GODOT" --headless --path "$ROOT" -- --server --world "$W" > "$C.log" 2>&1 & SP=$!
-waitfor "$C.log" "\[server\] ready"
-grep -q "GDScript fallback: NOT race-free" "$C.log" && ok "auto without the helper: fallback, labelled NOT race-free" || bad "auto label: $(grep 'stop control' "$C.log")"
-mkdir "$R"; wait $SP
+# 6. helper missing but the server has its own end (run time): it starts, says stop control
+#    is unavailable, REFUSES a stop entry, never consumes it, and still ends cleanly
+case_setup ownend
+AFTERMATH_STOPCTL="$T/nope/stopctl" timeout 30 "$GODOT" --headless --path "$ROOT" -- --server --world "$W" --run-seconds 4 > "$C.log" 2>&1 & SP=$!
+waitfor "$C.log" "\[server\] ready"; mkdir "$R"; s0=$(date +%s%N)
+wait $SP; c=$?; ms=$(( ($(date +%s%N) - s0) / 1000000 ))
+[ $c -eq 0 ] && grep -q "stop control UNAVAILABLE" "$C.log" && ok "server with its own end starts and reports stop control UNAVAILABLE" || bad "own end: $c $(tail -2 "$C.log")"
+grep -q "stop request refused: NativeUnavailable" "$C.log" && [ -d "$R" ] && [ $ms -gt 2500 ] && ok "a stop entry is refused, left in place, and did not stop it early (${ms} ms)" || bad "refusal: ${ms} ms $(grep refused "$C.log")"
+
+# 7. the weaker path runs only when asked for by name; an unknown mode is NOT a fallback
+case_setup named
+AFTERMATH_STOP_MODE=fallback AFTERMATH_STOPCTL="$T/nope/stopctl" timeout 20 "$GODOT" --headless --path "$ROOT" -- --server --world "$W" --run-seconds 1 > "$C.log" 2>&1
+grep -q "GDScript fallback: NOT race-free" "$C.log" && ok "explicit fallback: used and labelled NOT race-free" || bad "fallback label: $(grep 'stop control' "$C.log")"
+case_setup oldauto
+AFTERMATH_STOP_MODE=auto AFTERMATH_STOPCTL="$T/nope/stopctl" timeout 20 "$GODOT" --headless --path "$ROOT" -- --server --world "$W" > "$C.log" 2>&1; c=$?
+[ $c -eq 6 ] && ok "the removed 'auto' mode is treated as native-required (exit 6)" || bad "auto: $c $(tail -1 "$C.log")"
 
 rm -rf "$T"
 if [ $fail -eq 0 ]; then echo "STOP RACE NATIVE: PASS"; else echo "STOP RACE NATIVE: FAIL"; fi

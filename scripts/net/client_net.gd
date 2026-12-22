@@ -1,6 +1,6 @@
 class_name ClientNet
 extends RefCounted
-## G3.0 ENet adapter, client side (hello/welcome only). Moves bytes; no world access.
+## G3.0 ENet adapter, client side. Moves bytes; no world access.
 ## Channel 0 is reliable + ordered (transport contract in protocol.gd).
 
 const CHANNEL := 0
@@ -46,6 +46,8 @@ func poll() -> Array:
 		match kind:
 			ENetConnection.EVENT_CONNECT:
 				connected = true
+				# loopback: notice a dead or frozen server within seconds
+				peer.set_timeout(1000, 2000, 4000)   # limit < min < max
 				out.append({"kind": "connected"})
 			ENetConnection.EVENT_DISCONNECT:
 				connected = false
