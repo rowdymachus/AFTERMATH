@@ -1,0 +1,1 @@
+built /home/claude/aftermath-godot/tools/stopctl/build/stopctl (+ build/stopctl_testhooks for tests only)

@@ -56,8 +56,42 @@ func test_m03_the_server_always_wins() -> bool:
 	c._held = 0.0
 	check_eq(c.predicted(), Vector3(-3, 0, 4), "a refusal puts the player at the server's position:")
 	check_eq(c.refusals, {"TooFast": 1})
-	c.correct(1, true, "", Vector3(1, 0, 1))
-	check_eq(c.server_pos, Vector3(1, 0, 1), "the newest answer is always taken:")
+	return true
+
+
+func test_m07_bad_answers_change_nothing_and_prediction_resumes() -> bool:
+	var c := ClientMotion.new()
+	c.reset(Vector3.ZERO)
+	for i in 30:
+		c.tick(Vector2(0, 1), DT)
+	var sent: int = c._n
+	check(sent >= 5, "inputs sent: %d" % sent)
+	check(c.correct(3, true, "", Vector3(0, 0, 0.5)), "a good answer counts")
+	var pos := c.server_pos
+	var shown := c.predicted()
+	var far := Vector3(25, 0, 25)
+	for bad in [[3, far], [2, far], [0, far], [-1, far], [sent + 1, far], [4.5, far], ["4", far], [null, far],
+			[NAN, far], [4, null], [4, "0,0,0"], [4, Vector3(NAN, 0, 0)], [4, Vector3(INF, 0, 0)]]:
+		check(not c.correct(bad[0], true, "", bad[1]), "refused: %s" % str(bad))
+	check(c.server_pos == pos and c.predicted() == shown and c.ignored == 13, "nothing moved: %s %d" % [str(c.predicted()), c.ignored])
+	# a late refusal: only the server's position plus the inputs it has not answered remain
+	check(c.correct(sent, false, "TooFast", Vector3(0, 0, 0.6)), "late refusal accepted")
+	check(c.predicted().distance_to(Vector3(0, 0, 0.6)) <= ServerMotion.WALK_SPEED * ClientMotion.SEND_INTERVAL + 0.001, "back at the confirmed position")
+	# and movement goes on from there
+	var before := c.predicted()
+	for i in 12:
+		c.tick(Vector2(0, 1), DT)
+	check(c.predicted().z > before.z + 0.8, "prediction resumes: %.2f -> %.2f" % [before.z, c.predicted().z])
+	# a new connection starts its own numbering: an old number is not valid there
+	c.reset(Vector3.ZERO)
+	check(not c.correct(sent, true, "", far) and c.predicted() == Vector3.ZERO, "answers from the old connection refused")
+	return true
+
+
+func test_m08_malformed_wire_positions_are_not_positions() -> bool:
+	for v in [null, "x", [], [1, 2], [1, 2, 3, 4], [1, "2", 3], [1, null, 3], [NAN, 0, 0], [INF, 0, 0], {"x": 1}]:
+		check(NetScene._vec(v, null) == null, "refused: %s" % str(v))
+	check_eq(NetScene._vec([1, 0, -2.5], null), Vector3(1, 0, -2.5))
 	return true
 
 

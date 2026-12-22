@@ -1,0 +1,36 @@
+  PASS probe (supported, exit 0)
+  PASS check, nothing there (Absent, exit 1)
+  PASS request creates the entry (Created, exit 0)
+  PASS entry is a directory next to the world
+  PASS second request: create-only (Exists, exit 4)
+  PASS check: present (Present, exit 0)
+  PASS consume removes it (Consumed, exit 0)
+  PASS entry gone
+  PASS consume again: nothing (Absent, exit 1)
+  PASS relative world refused (BadWorld, exit 2)
+  PASS world '/' refused (BadWorld, exit 2)
+  PASS '..' world refused (BadWorld, exit 2)
+  PASS '..' inside the path refused (ParentMissing, exit 7)
+  PASS a directory that is not a world refused (NotAWorld, exit 3)
+  PASS nothing created for the non-world
+  PASS a system-like directory is not a world (NotAWorld, exit 3)
+  PASS nothing created next to it
+  PASS world itself a symlink refused (WorldNotDir, exit 3)
+  PASS symlinked path component refused (Symlink, exit 3)
+  PASS nothing created through the link
+  PASS entry is a symlink: request refused (Exists, exit 4)
+  PASS consume a symlink: the LINK is removed (Consumed, exit 0)
+  PASS link gone, target intact
+  PASS consume a symlink to a directory: link only (Consumed, exit 0)
+  PASS linked directory untouched
+  PASS regular file: request refused (Exists, exit 4)
+  PASS regular file of ours: consumed (Consumed, exit 0)
+  PASS non-empty directory: refused (NotEmpty, exit 8)
+  PASS its contents untouched
+  PASS fifo: refused (WrongType, exit 5)
+  PASS root: a directory owned by another user is not consumed (NotOwned, exit 5)
+  PASS parent flip race x400: never created in the victim (created=96 parentchanged=6 refused=298)
+  PASS entry flip race x400: the symlink target was never touched
+  PASS concurrent requests x50: exactly one Created each time
+  PASS helper output carries no path text
+STOPCTL (root): PASS

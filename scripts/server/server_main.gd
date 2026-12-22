@@ -61,6 +61,14 @@ var _consume_delay := 0.0     ## test-only window between checking and removing 
 var _stop_poll_left := 0.0
 var _refusal_logged := false
 const STOP_POLL_SECONDS := 0.2
+const MAX_OWN_END := 3600.0   ## without stop control, an own end later than this is no end
+
+
+## True if this server is sure to end by itself: a run time, or an idle stop on a port.
+static func has_bounded_end(a: Dictionary) -> bool:
+	var run: float = a["run_seconds"]
+	var idle: float = a["idle_stop_seconds"]
+	return (run > 0.0 and run <= MAX_OWN_END) or (a["port"] != 0 and idle > 0.0 and idle <= MAX_OWN_END)
 
 
 static func parse_args(args: PackedStringArray) -> Dictionary:
@@ -156,9 +164,9 @@ func _ready() -> void:
 		# the helper only knows "<world>.stop"; a custom path cannot use it
 		_stop_ctl = {"use": "refuse", "label": "a custom --stop-file cannot use the native helper"}
 	if _stop_ctl["use"] == "refuse":
-		var ends_itself: bool = a["run_seconds"] > 0.0 or (a["port"] != 0 and a["idle_stop_seconds"] > 0.0)
+		var ends_itself: bool = has_bounded_end(a)
 		if not ends_itself:
-			_exit(6, "stop control refused: " + _stop_ctl["label"] + ", and no --idle-stop-seconds or --run-seconds to end by")
+			_exit(6, "stop control refused: " + _stop_ctl["label"] + ", and no --idle-stop-seconds or --run-seconds (up to %d s) to end by" % int(MAX_OWN_END))
 			return
 		print("[server] stop control UNAVAILABLE: %s; stop requests are refused (NativeUnavailable), this server ends only by idle stop or run time" % _stop_ctl["label"])
 	else:
@@ -344,7 +352,7 @@ func snapshot_for(peer_name: String) -> Dictionary:
 		nodes[id] = session.node_remaining(id)
 	return {"wood": InventoryRules.count(session.save["inventory"], "wood"), "nodes": nodes,
 		"axe": InventoryRules.count(session.save["inventory"], ResourceConfig.STARTER_TOOL),
-		"pos": [_motion["pos"].x, _motion["pos"].y, _motion["pos"].z]}
+		"pos": [snappedf(_motion["pos"].x, 0.001), snappedf(_motion["pos"].y, 0.001), snappedf(_motion["pos"].z, 0.001)]}   # rounded like every "correct"
 
 
 func _now() -> float:

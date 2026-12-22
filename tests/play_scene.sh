@@ -69,7 +69,20 @@ waitfor "$L" "\[drive\] a "; S=$(spid "$L"); h=$(cat "$W/world.json" "$W/player_
 L="$T/7"; AFTERMATH_STOPCTL="$T/nope" play --idle-stop-seconds 3 --test-drive "print:a;hold:0,1,0.5;wait:0.2;print:b;close" > "$L"; c=$?; S=$(spid "$L")
 [ $c -eq 12 ] && grep -q "stop refused: the native stop helper is not available" "$L" && [ ! -e "$W.stop" ] && line "$L" b | grep -q "online=true" && ok "no helper: played, stop refused and reported, exit 12, no stop entry created" || bad "no helper: $c $(tail -3 "$L")"
 kill -0 "$S" 2>/dev/null && ok "the child server was left running, not killed" || bad "child already gone"
-gone "$S" && grep -q "idle: no player for 3 s" "$L" && [ ! -d "$W/world.lock" ] && ok "it stopped by itself when idle; lock released" || bad "idle: $(tail -3 "$L")"
+t0=$(date +%s%N); sleep 1.5; kill -0 "$S" 2>/dev/null && ok "still running 1.5 s later: it waits for its own idle stop" || bad "child ended early"
+gone "$S" && [ $(( ($(date +%s%N) - t0) / 1000000 )) -lt 8000 ] && grep -q "stopped, lock released" "$L" && ok "it then exited cleanly ('stopped, lock released'), not killed by the client" || bad "own end: $(tail -3 "$L")"
+[ ! -e "$W.stop" ] && grep -q "idle: no player for 3 s" "$L" && [ ! -d "$W/world.lock" ] && ok "it stopped by itself when idle; lock released" || bad "idle: $(tail -3 "$L")"
+
+# 8. the child dies while the client is trying to reconnect: reported, exit 9, no restart
+L="$T/8"; play --test-drive "wait:0.5;print:a;wait:30" > "$L" & CL=$!
+waitfor "$L" "\[drive\] a "; S=$(spid "$L"); kill -STOP $S; waitfor "$L" "local server lost"; kill -9 $S; wait $CL; c=$?
+[ $c -eq 9 ] && line "$L" a | grep -q "online=true" && grep -q "local server lost" "$L" && grep -q "no local fallback" "$L" && [ "$(grep -c 'started server pid' "$L")" = 1 ] && ok "child killed during the reconnect: reported, exit 9, not restarted" || bad "reconnect death: $c $(tail -3 "$L")"
+
+# 9. (last: it leaves a killed server's lock behind) no setting can orphan the child: idle stop asked to be OFF -> it still gets one
+L="$T/9"; P=$((P+1)); AFTERMATH_STOPCTL="$T/nope" "$GODOT" --headless --path "$ROOT" -- --client --play-local --port-base $P --idle-stop-seconds 0 > "$L" 2>&1 & CL=$!
+waitfor "$L" "welcomed as"; S=$(spid "$L"); a="$(ps -ww -o args= -p "$S") "
+echo "$a" | grep -qE -- "--idle-stop-seconds 60(\.0)? " && ok "idle stop 'off' is not accepted: the child still gets the 60 s default" || bad "idle arg: $a"
+kill -9 $CL $S; wait $CL 2>/dev/null
 
 rm -rf "$T"
 if [ $fail -eq 0 ]; then echo "PLAY SCENE: PASS"; else echo "PLAY SCENE: FAIL"; fi

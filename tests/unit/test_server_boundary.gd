@@ -224,3 +224,21 @@ func test_b08_network_gate_allows_only_approved_intents_from_the_session_owner()
 		check_eq(ServerMain.network_gate(bad, "rowdy", "rowdy", false), "BadIntent", "%s:" % str(bad))
 	check_eq(ServerMain.NETWORK_INTENTS, ["harvest", "take_tool"], "exactly the approved network intents:")
 	return true
+
+
+func test_b09_no_setting_leaves_a_server_without_an_end() -> bool:
+	# the launcher: whatever idle value it is given, the child gets a bounded one
+	for v in [0.0, -5.0, NAN, INF, -INF, 1e12, 0.001, 60.0, 600.0]:
+		var b := LocalPlay.bounded_idle(v)
+		check(b >= LocalPlay.IDLE_MIN and b <= LocalPlay.IDLE_MAX, "idle %s -> %s" % [str(v), str(b)])
+	check(LocalPlay.IDLE_MAX <= ServerMain.MAX_OWN_END, "the server accepts every launcher value as an end")
+	# the server without stop control: only a bounded own end lets it start
+	for c in [["--idle-stop-seconds", "60", true, true], ["--idle-stop-seconds", "60", false, false],
+			["--idle-stop-seconds", "0", true, false], ["--idle-stop-seconds", "-1", true, false],
+			["--idle-stop-seconds", "999999999", true, false], ["--run-seconds", "5", false, true],
+			["--run-seconds", "0", true, false], ["--run-seconds", "999999999", true, false], ["--world", "/x", true, false]]:
+		var args := PackedStringArray([c[0], c[1]])
+		if c[2]:
+			args.append_array(["--port", "25000"])
+		check_eq(ServerMain.has_bounded_end(ServerMain.parse_args(args)), c[3], "%s:" % str(c))
+	return true

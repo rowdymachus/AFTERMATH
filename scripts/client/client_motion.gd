@@ -15,7 +15,9 @@ var pending: Array = []         ## [{n, dir, ms, age}] sent, not answered yet
 var corrections := 0
 var refusals := {}              ## reason -> count, from the server's answers
 var max_snap := 0.0             ## largest jump a correction caused in the shown position
+var ignored := 0                ## answers dropped: malformed, stale, or for an input never sent
 var _n := 0
+var _answered := 0              ## highest input number the server has answered
 var _held := 0.0                ## seconds of input not sent yet
 var _dir := Vector2.ZERO
 var _since_send := 1.0
@@ -26,6 +28,7 @@ func reset(pos: Vector3) -> void:
 	server_pos = pos
 	pending.clear()
 	_n = 0
+	_answered = 0
 	_held = 0.0
 	_dir = Vector2.ZERO
 	_since_send = 1.0
@@ -59,7 +62,14 @@ func tick(dir: Vector2, delta: float) -> Array:
 
 
 ## The server's answer to input `n`: its position wins, whatever it says.
-func correct(n: int, ok: bool, reason: String, pos: Vector3) -> void:
+## Only a well-formed answer to an input of this connection counts, and each answer once:
+## anything malformed, stale, repeated or for a number never sent changes nothing.
+func correct(n: Variant, ok: bool, reason: String, pos: Variant) -> bool:
+	if typeof(pos) != TYPE_VECTOR3 or not pos.is_finite() or not typeof(n) in [TYPE_INT, TYPE_FLOAT] \
+			or n != floor(n) or n <= _answered or n > _n:
+		ignored += 1
+		return false
+	_answered = int(n)
 	var before := predicted()
 	corrections += 1
 	if not ok:
@@ -68,6 +78,7 @@ func correct(n: int, ok: bool, reason: String, pos: Vector3) -> void:
 		pending.pop_front()
 	server_pos = pos
 	max_snap = maxf(max_snap, before.distance_to(predicted()))
+	return true
 
 
 ## Where to draw the player: the server's position plus the unanswered inputs.

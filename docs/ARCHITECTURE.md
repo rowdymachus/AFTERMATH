@@ -415,6 +415,11 @@ once welcomed by THAT child (pid checked), shows `NetScene`.
   restarted, no local rules.
 - **Closing the window** stops the child through the native stop request, then exits. No
   helper: the stop is refused and reported, the child is left running (exit 12), never killed.
+- **Bad answers change nothing (2026-12-22b):** a correction counts once, only for an input
+  sent on this connection, only with a well-formed finite position (M07, M08).
+- **No orphans (2026-12-22b):** LocalPlay always gives its child an idle stop of 1-600 s
+  ("off" becomes 60 s). A server without stop control starts only with an own end of at most
+  3600 s (B09).
 - Boundary test B03 now scans every file in scripts/client except the standalone
   player_controller.gd. `Greybox` holds the shared temporary art. The standalone G2 scene
   (main.gd) still exists and still moves locally.

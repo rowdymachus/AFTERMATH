@@ -26,6 +26,11 @@ extends Node
 const READY_TIMEOUT := 15.0
 const STOP_WAIT := 10.0
 const TRIES := 10
+## The child ALWAYS gets a bounded idle stop, whatever the arguments say, so a child we can
+## no longer stop (client killed, stop refused) can never run on forever.
+const IDLE_MIN := 1.0
+const IDLE_MAX := 600.0
+const IDLE_DEFAULT := 60.0
 const RECONNECT_TIMEOUT := 12.0
 const EXIT_MEANING := {0: "stopped", 2: "world is open in another game", 3: "world could not be loaded",
 	4: "bad arguments", 5: "lost the world lock", 6: "stop control refused (a stop request is already there, or a bad stop path)",
@@ -36,7 +41,7 @@ var _port := 24700
 var _tries_left := TRIES
 var _quit_after_welcome := false
 var _hold := false
-var _idle := 60.0
+var _idle := IDLE_DEFAULT
 var _pid := -1
 var _net: ClientNet
 var _t := 0.0
@@ -58,7 +63,7 @@ func _ready() -> void:
 		match args[i]:
 			"--name": _name = v; i += 1
 			"--port-base": _port = v.to_int(); i += 1
-			"--idle-stop-seconds": _idle = v.to_float(); i += 1
+			"--idle-stop-seconds": _idle = bounded_idle(v.to_float()); i += 1
 		i += 1
 	_quit_after_welcome = "--quit-after-welcome" in args
 	_hold = "--hold" in args
@@ -67,6 +72,10 @@ func _ready() -> void:
 		_drive = PlayScript.new(args[di + 1])
 	get_tree().auto_accept_quit = false   # closing the window stops the server first
 	_start_child()
+
+
+static func bounded_idle(seconds: float) -> float:
+	return clampf(seconds, IDLE_MIN, IDLE_MAX) if is_finite(seconds) and seconds > 0.0 else IDLE_DEFAULT
 
 
 func _start_child() -> void:

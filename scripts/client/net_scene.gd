@@ -78,7 +78,7 @@ func on_lost() -> void:
 func on_message(m: Dictionary) -> void:
 	match m["type"]:
 		"correct":
-			motion.correct(int(m.get("n", 0)), m.get("ok") == true, str(m.get("reason", "")), _vec(m.get("pos"), motion.server_pos))
+			motion.correct(m.get("n"), m.get("ok") == true, str(m.get("reason", "")), _vec(m.get("pos"), null))
 		"result":
 			_on_result(m)
 
@@ -102,7 +102,7 @@ func _on_result(m: Dictionary) -> void:
 	message.emit("%s: %s" % [it["kind"], "ok" if ok else str(m.get("reason"))])
 
 
-static func _vec(v: Variant, fallback: Vector3) -> Vector3:
+static func _vec(v: Variant, fallback: Variant) -> Variant:
 	if typeof(v) != TYPE_ARRAY or v.size() != 3:
 		return fallback
 	for c in v:

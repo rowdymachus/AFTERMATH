@@ -1,0 +1,16 @@
+  PASS take the starter axe: ok
+  PASS saved at once: 1 axe and claims.starter_axe=true in the player file
+  PASS take again: AlreadyClaimed
+  PASS first request id replayed from a new connection: ok, replayed
+  PASS still exactly 1 axe
+  PASS another peer's take: WrongSession
+  PASS after a server restart: AlreadyClaimed
+  PASS still exactly 1 axe after restart
+  PASS take twice on one connection: ok, then AlreadyClaimed
+  PASS exactly 1 axe
+  PASS take from spawn: TooFar
+  PASS no axe and no claim on disk
+  PASS fixture: claim record removed by hand (pre-claims save)
+  PASS old save holding the axe: AlreadyClaimed
+  PASS migration wrote the claim back; still 1 axe
+NET AXE: PASS
