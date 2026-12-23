@@ -1,0 +1,336 @@
+Godot Engine v4.8.stable.official.6b1d9928d - https://godotengine.org
+
+ERROR: GameSession: refused node registration 'oak_1' (oak_tree)
+   at: push_error (core/variant/variant_utility.cpp:1024)
+   GDScript backtrace (most recent call first):
+       [0] register_node (res://scripts/server/game_session.gd:111)
+       [1] test_g19_duplicate_node_registration_is_refused (res://tests/unit/test_game_session.gd:321)
+       [2] run_all (res://tests/test_runner.gd:28)
+       [3] _init (res://tests/cli.gd:9)
+ERROR: GameSession: refused node registration '' (oak_tree)
+   at: push_error (core/variant/variant_utility.cpp:1024)
+   GDScript backtrace (most recent call first):
+       [0] register_node (res://scripts/server/game_session.gd:111)
+       [1] test_g19_duplicate_node_registration_is_refused (res://tests/unit/test_game_session.gd:323)
+       [2] run_all (res://tests/test_runner.gd:28)
+       [3] _init (res://tests/cli.gd:9)
+ERROR: GameSession: refused node registration 'bad id!' (oak_tree)
+   at: push_error (core/variant/variant_utility.cpp:1024)
+   GDScript backtrace (most recent call first):
+       [0] register_node (res://scripts/server/game_session.gd:111)
+       [1] test_g19_duplicate_node_registration_is_refused (res://tests/unit/test_game_session.gd:324)
+       [2] run_all (res://tests/test_runner.gd:28)
+       [3] _init (res://tests/cli.gd:9)
+ERROR: GameSession: refused node registration 'x' (no_such_type)
+   at: push_error (core/variant/variant_utility.cpp:1024)
+   GDScript backtrace (most recent call first):
+       [0] register_node (res://scripts/server/game_session.gd:111)
+       [1] test_g19_duplicate_node_registration_is_refused (res://tests/unit/test_game_session.gd:325)
+       [2] run_all (res://tests/test_runner.gd:28)
+       [3] _init (res://tests/cli.gd:9)
+ERROR: SplitSaveStore: refused in process role 'client' (only the server opens worlds)
+   at: push_error (core/variant/variant_utility.cpp:1024)
+   GDScript backtrace (most recent call first):
+       [0] _init (res://scripts/server/split_save_store.gd:57)
+       [1] test_b02_store_is_inert_in_a_client_process (res://tests/unit/test_server_boundary.gd:27)
+       [2] run_all (res://tests/test_runner.gd:28)
+       [3] _init (res://tests/cli.gd:9)
+ERROR: Parse JSON failed. Error at line 0: Expected key
+   at: parse_string (core/io/json.cpp:601)
+   GDScript backtrace (most recent call first):
+       [0] read_journal (res://scripts/server/split_save_store.gd:477)
+       [1] load_save (res://scripts/server/split_save_store.gd:540)
+       [2] test_x08_damaged_journal_fails_closed_and_changes_nothing (res://tests/unit/test_split_save_store.gd:230)
+       [3] run_all (res://tests/test_runner.gd:28)
+       [4] _init (res://tests/cli.gd:9)
+ERROR: Parse JSON failed. Error at line 0: Expected key
+   at: parse_string (core/io/json.cpp:601)
+   GDScript backtrace (most recent call first):
+       [0] read_journal (res://scripts/server/split_save_store.gd:477)
+       [1] diagnose (res://scripts/server/split_save_store.gd:517)
+       [2] test_x08_damaged_journal_fails_closed_and_changes_nothing (res://tests/unit/test_split_save_store.gd:233)
+       [3] run_all (res://tests/test_runner.gd:28)
+       [4] _init (res://tests/cli.gd:9)
+ERROR: Parse JSON failed. Error at line 0: Unterminated string
+   at: parse_string (core/io/json.cpp:601)
+   GDScript backtrace (most recent call first):
+       [0] read_journal (res://scripts/server/split_save_store.gd:477)
+       [1] load_save (res://scripts/server/split_save_store.gd:540)
+       [2] test_x08_damaged_journal_fails_closed_and_changes_nothing (res://tests/unit/test_split_save_store.gd:230)
+       [3] run_all (res://tests/test_runner.gd:28)
+       [4] _init (res://tests/cli.gd:9)
+ERROR: Parse JSON failed. Error at line 0: Unterminated string
+   at: parse_string (core/io/json.cpp:601)
+   GDScript backtrace (most recent call first):
+       [0] read_journal (res://scripts/server/split_save_store.gd:477)
+       [1] diagnose (res://scripts/server/split_save_store.gd:517)
+       [2] test_x08_damaged_journal_fails_closed_and_changes_nothing (res://tests/unit/test_split_save_store.gd:233)
+       [3] run_all (res://tests/test_runner.gd:28)
+       [4] _init (res://tests/cli.gd:9)
+ERROR: Parse JSON failed. Error at line 0: Expected key
+   at: parse_string (core/io/json.cpp:601)
+   GDScript backtrace (most recent call first):
+       [0] read_journal (res://scripts/server/split_save_store.gd:477)
+       [1] load_save (res://scripts/server/split_save_store.gd:540)
+       [2] test_x08_damaged_journal_fails_closed_and_changes_nothing (res://tests/unit/test_split_save_store.gd:230)
+       [3] run_all (res://tests/test_runner.gd:28)
+       [4] _init (res://tests/cli.gd:9)
+ERROR: Parse JSON failed. Error at line 0: Expected key
+   at: parse_string (core/io/json.cpp:601)
+   GDScript backtrace (most recent call first):
+       [0] read_journal (res://scripts/server/split_save_store.gd:477)
+       [1] diagnose (res://scripts/server/split_save_store.gd:517)
+       [2] test_x08_damaged_journal_fails_closed_and_changes_nothing (res://tests/unit/test_split_save_store.gd:233)
+       [3] run_all (res://tests/test_runner.gd:28)
+       [4] _init (res://tests/cli.gd:9)
+ERROR: Parse JSON failed. Error at line 0: Unterminated string
+   at: parse_string (core/io/json.cpp:601)
+   GDScript backtrace (most recent call first):
+       [0] read_journal (res://scripts/server/split_save_store.gd:477)
+       [1] load_save (res://scripts/server/split_save_store.gd:540)
+       [2] test_x08_damaged_journal_fails_closed_and_changes_nothing (res://tests/unit/test_split_save_store.gd:230)
+       [3] run_all (res://tests/test_runner.gd:28)
+       [4] _init (res://tests/cli.gd:9)
+ERROR: Parse JSON failed. Error at line 0: Unterminated string
+   at: parse_string (core/io/json.cpp:601)
+   GDScript backtrace (most recent call first):
+       [0] read_journal (res://scripts/server/split_save_store.gd:477)
+       [1] diagnose (res://scripts/server/split_save_store.gd:517)
+       [2] test_x08_damaged_journal_fails_closed_and_changes_nothing (res://tests/unit/test_split_save_store.gd:233)
+       [3] run_all (res://tests/test_runner.gd:28)
+       [4] _init (res://tests/cli.gd:9)
+ERROR: Parse JSON failed. Error at line 0: Expected key
+   at: parse_string (core/io/json.cpp:601)
+   GDScript backtrace (most recent call first):
+       [0] read_journal (res://scripts/server/split_save_store.gd:477)
+       [1] load_save (res://scripts/server/split_save_store.gd:540)
+       [2] test_x08_damaged_journal_fails_closed_and_changes_nothing (res://tests/unit/test_split_save_store.gd:230)
+       [3] run_all (res://tests/test_runner.gd:28)
+       [4] _init (res://tests/cli.gd:9)
+ERROR: Parse JSON failed. Error at line 0: Expected key
+   at: parse_string (core/io/json.cpp:601)
+   GDScript backtrace (most recent call first):
+       [0] read_journal (res://scripts/server/split_save_store.gd:477)
+       [1] diagnose (res://scripts/server/split_save_store.gd:517)
+       [2] test_x08_damaged_journal_fails_closed_and_changes_nothing (res://tests/unit/test_split_save_store.gd:233)
+       [3] run_all (res://tests/test_runner.gd:28)
+       [4] _init (res://tests/cli.gd:9)
+ERROR: Parse JSON failed. Error at line 0: Unterminated string
+   at: parse_string (core/io/json.cpp:601)
+   GDScript backtrace (most recent call first):
+       [0] read_journal (res://scripts/server/split_save_store.gd:477)
+       [1] load_save (res://scripts/server/split_save_store.gd:540)
+       [2] test_x08_damaged_journal_fails_closed_and_changes_nothing (res://tests/unit/test_split_save_store.gd:230)
+       [3] run_all (res://tests/test_runner.gd:28)
+       [4] _init (res://tests/cli.gd:9)
+ERROR: Parse JSON failed. Error at line 0: Unterminated string
+   at: parse_string (core/io/json.cpp:601)
+   GDScript backtrace (most recent call first):
+       [0] read_journal (res://scripts/server/split_save_store.gd:477)
+       [1] diagnose (res://scripts/server/split_save_store.gd:517)
+       [2] test_x08_damaged_journal_fails_closed_and_changes_nothing (res://tests/unit/test_split_save_store.gd:233)
+       [3] run_all (res://tests/test_runner.gd:28)
+       [4] _init (res://tests/cli.gd:9)
+ERROR: Parse JSON failed. Error at line 0: Expected key
+   at: parse_string (core/io/json.cpp:601)
+   GDScript backtrace (most recent call first):
+       [0] _read_json (res://scripts/server/split_save_store.gd:163)
+       [1] acquire_lock (res://scripts/server/split_save_store.gd:200)
+       [2] test_x18_ambiguous_owners_refuse_and_change_nothing (res://tests/unit/test_split_save_store.gd:447)
+       [3] run_all (res://tests/test_runner.gd:28)
+       [4] _init (res://tests/cli.gd:9)
+ERROR: Parse JSON failed. Error at line 0: Expected key
+   at: parse_string (core/io/json.cpp:601)
+   GDScript backtrace (most recent call first):
+       [0] _read_json (res://scripts/server/split_save_store.gd:163)
+       [1] force_unlock (res://scripts/server/split_save_store.gd:290)
+       [2] test_x24_force_unlock_refuses_live_frozen_unknown_and_foreign_owners (res://tests/unit/test_split_save_store.gd:606)
+       [3] run_all (res://tests/test_runner.gd:28)
+       [4] _init (res://tests/cli.gd:9)
+AFTERMATH tests: 186 passed, 0 failed (14 files)
+  PASS test_client_motion.test_m01_prediction_agrees_with_the_server
+  PASS test_client_motion.test_m02_turning_every_frame_stays_under_the_rate_limit
+  PASS test_client_motion.test_m03_the_server_always_wins
+  PASS test_client_motion.test_m07_bad_answers_change_nothing_and_prediction_resumes
+  PASS test_client_motion.test_m08_malformed_wire_positions_are_not_positions
+  PASS test_client_motion.test_m04_a_silent_server_stops_the_client
+  PASS test_client_motion.test_m05_messages_are_valid_and_never_carry_a_position
+  PASS test_client_motion.test_m06_predicts_the_same_collision_as_the_server
+  PASS test_crafting_rules.test_u0_real_recipe_config_is_valid
+  PASS test_crafting_rules.test_u1_exact_three_wood_gives_two_planks
+  PASS test_crafting_rules.test_u2_not_enough_leaves_inventory_unchanged
+  PASS test_crafting_rules.test_u3_wood_taken_from_last_stack_first
+  PASS test_crafting_rules.test_u4_full_pack_no_stack_emptied_is_no_space
+  PASS test_crafting_rules.test_u5_removal_frees_a_slot_for_the_planks
+  PASS test_crafting_rules.test_u6_plank_stack_near_max_splits
+  PASS test_crafting_rules.test_u7_unknown_items_still_use_slots
+  PASS test_crafting_rules.test_u8_config_check_rejects_tool_inputs_and_malformed_recipes
+  PASS test_game_session.test_g01_harvest_adds_wood_and_depletes_node
+  PASS test_game_session.test_g02_harvest_refusals
+  PASS test_game_session.test_g03_node_depletes_then_regrows
+  PASS test_game_session.test_g04_craft_through_the_session
+  PASS test_game_session.test_g05_intent_cannot_smuggle_quantities_or_recipes
+  PASS test_game_session.test_g06_malformed_intents_are_rejected
+  PASS test_game_session.test_g07_starter_axe_once
+  PASS test_game_session.test_g08_full_pack_refuses_harvest_without_change
+  PASS test_game_session.test_g09_state_changed_signal_and_invariants_hold
+  PASS test_game_session.test_g10_place_costs_planks_and_saves_a_snapped_record
+  PASS test_game_session.test_g11_place_refusals_change_nothing
+  PASS test_game_session.test_g12_ground_and_obstacles_come_from_the_world_side
+  PASS test_game_session.test_g13_cannot_wall_yourself_in
+  PASS test_game_session.test_g14_dismantle_refunds_and_frees_the_edge
+  PASS test_game_session.test_g15_dismantle_far_or_full_pack_is_refused
+  PASS test_game_session.test_g16_built_walls_survive_save_and_reload
+  PASS test_game_session.test_g17_tree_state_is_in_the_save_and_survives_reload
+  PASS test_game_session.test_g18_resource_entries_apply_only_to_registered_nodes
+  PASS test_game_session.test_g19_duplicate_node_registration_is_refused
+  PASS test_game_session.test_g20_spawn_point_is_kept_clear
+  PASS test_game_session.test_g21_preview_matches_place_and_changes_nothing
+  PASS test_game_session.test_g22_starter_axe_is_a_durable_one_time_claim
+  PASS test_game_session.test_g23_claim_migration_and_invariant
+  PASS test_game_session.test_g24_a_corrupt_claim_record_never_resets_the_claim
+  PASS test_inventory_rules.test_i01_empty_inventory_two_wood_one_stack
+  PASS test_inventory_rules.test_i02_partial_stack_filled_first_then_new_stack
+  PASS test_inventory_rules.test_i03_all_or_nothing_refusal_leaves_inventory_unchanged
+  PASS test_inventory_rules.test_i04_exact_fit_into_last_partial_stack
+  PASS test_inventory_rules.test_i05_all_slots_full_no_wood_stack
+  PASS test_inventory_rules.test_i06_unknown_item_and_bad_quantities_refused
+  PASS test_inventory_rules.test_i07_max_stack_one_items_need_two_slots
+  PASS test_inventory_rules.test_i08_legacy_inventory_over_max_slots_not_trimmed
+  PASS test_inventory_rules.test_i09_oversized_legacy_stack_counts_as_full
+  PASS test_inventory_rules.test_i10_remove_from_last_stacks_keeps_array_contiguous
+  PASS test_inventory_rules.test_i11_many_adds_never_exceed_stack_or_slot_caps
+  PASS test_inventory_rules.test_i12_can_add_does_not_mutate_input
+  PASS test_inventory_rules.test_json_round_trip_quantities_are_floats_and_still_work
+  PASS test_local_save_backend.test_b01_no_files_gives_a_new_save
+  PASS test_local_save_backend.test_b02_save_then_load_round_trip_and_backup_kept
+  PASS test_local_save_backend.test_b03_crash_after_temp_write_keeps_old_save
+  PASS test_local_save_backend.test_b04_crash_between_renames_falls_back_to_backup
+  PASS test_local_save_backend.test_b05_corrupt_main_falls_back_and_is_copied_aside
+  PASS test_local_save_backend.test_b06_all_files_unusable_refuses_to_start
+  PASS test_local_save_backend.test_b07_future_version_is_not_loaded_or_overwritten
+  PASS test_local_save_backend.test_b08_bad_values_load_with_quarantine
+  PASS test_local_save_backend.test_b09_invalid_data_is_never_written
+  PASS test_movement_rules.test_m01_normal_walking_is_ok
+  PASS test_movement_rules.test_m02_high_but_legitimate_speeds_are_ok
+  PASS test_movement_rules.test_m03_jumping_and_landing_is_ok
+  PASS test_movement_rules.test_m04_normal_fall_is_ok
+  PASS test_movement_rules.test_m05_horizontal_teleport
+  PASS test_movement_rules.test_m06_upward_teleport_is_a_violation
+  PASS test_movement_rules.test_m07_abnormal_downward
+  PASS test_movement_rules.test_m08_skip_and_gap
+  PASS test_movement_rules.test_m09_invalid_stale_inactive
+  PASS test_movement_rules.test_m10_reset_keeps_flag
+  PASS test_movement_rules.test_m11_inactive
+  PASS test_movement_rules.test_m12_lag_stalls_never_violate_or_block
+  PASS test_movement_rules.test_m13_flagged_once_and_rate_limited_log
+  PASS test_movement_rules.test_m14_irregular_intervals_ok
+  PASS test_movement_rules.test_m15_correction_goes_back_before_the_jump
+  PASS test_protocol.test_p01_valid_messages_round_trip
+  PASS test_protocol.test_p02_malformed_messages_are_rejected_with_a_reason
+  PASS test_protocol.test_p03_size_cap_is_checked_before_parsing
+  PASS test_protocol.test_p04_hello_first_and_once
+  PASS test_protocol.test_p05_rate_limits_and_strikes
+  PASS test_protocol.test_p06_duplicates_are_replayed_until_evicted_then_never_rerun
+  PASS test_protocol.test_p08_sequence_policy
+  PASS test_protocol.test_p09_reconnect_gets_a_fresh_isolated_guard
+  PASS test_protocol.test_p10_structure_bounds
+  PASS test_protocol.test_p07_server_messages_are_shape_checked_on_the_client
+  PASS test_protocol.test_p11_byte_cap_counts_utf8_bytes_not_characters
+  PASS test_protocol.test_p12_only_rate_limited_consumes_a_seq
+  PASS test_protocol.test_p13_logging_and_counters_stay_bounded_under_sustained_abuse
+  PASS test_protocol.test_p14_ordered_channel_adapter_contract
+  PASS test_protocol.test_p15_strict_utf8_before_parsing
+  PASS test_request_ledger.test_l01_request_id_format
+  PASS test_request_ledger.test_l02_epochs_are_issued_by_the_server_only
+  PASS test_request_ledger.test_l03_record_replay_and_refusal_semantics
+  PASS test_request_ledger.test_l04_per_epoch_eviction_floor_expires_old_ids
+  PASS test_request_ledger.test_l05_old_epochs_expire_never_become_new
+  PASS test_request_ledger.test_l06_sanitize_keeps_next_epoch_and_refuses_old_formats
+  PASS test_request_ledger.test_l08_a_reset_ledger_never_reissues_an_old_epoch
+  PASS test_request_ledger.test_l07_competing_requests_for_the_last_unit
+  PASS test_save_failure_matrix.test_m01_temp_cannot_be_opened
+  PASS test_save_failure_matrix.test_m02_readback_mismatch
+  PASS test_save_failure_matrix.test_m03_crash_after_temp_written
+  PASS test_save_failure_matrix.test_m04_main_to_backup_rename_fails
+  PASS test_save_failure_matrix.test_m05_crash_between_renames
+  PASS test_save_failure_matrix.test_m06_temp_to_main_rename_fails
+  PASS test_save_failure_matrix.test_m07_next_save_after_any_failure_recovers
+  PASS test_save_failure_matrix.test_m08_partial_temp_from_a_crash_mid_write
+  PASS test_save_failure_matrix.test_m09_valid_json_invalid_schema_falls_back
+  PASS test_save_failure_matrix.test_m10_both_invalid_refuses_and_keeps_both
+  PASS test_save_failure_matrix.test_m11_unwritable_destination
+  PASS test_save_schema.test_s01_template_is_valid_and_round_trips
+  PASS test_save_schema.test_s02_inventory_survives_json_with_int_quantities
+  PASS test_save_schema.test_s03_bad_stacks_are_quarantined_not_dropped
+  PASS test_save_schema.test_s04_i11_more_stacks_than_slots_quarantines_the_extra
+  PASS test_save_schema.test_s05_wrong_container_types_are_quarantined
+  PASS test_save_schema.test_s06_bad_structures_are_quarantined
+  PASS test_save_schema.test_s07_unknown_top_level_fields_are_preserved
+  PASS test_save_schema.test_s08_missing_fields_default_to_empty_never_farmable
+  PASS test_save_schema.test_s09_quarantine_full_is_a_hard_error
+  PASS test_save_schema.test_s10_migrate_versions
+  PASS test_save_schema.test_s11_migrate_with_runs_steps_in_order_and_reports_gaps
+  PASS test_save_schema.test_s12_invariants_catch_planted_corruption
+  PASS test_save_schema.test_s13_from_json_rejects_garbage
+  PASS test_save_schema.test_s14_repair_log_is_capped
+  PASS test_save_schema.test_s15_v1_to_v2_adds_resources_and_keeps_everything_else
+  PASS test_save_schema.test_s16_resource_entries_validated_and_round_trip
+  PASS test_save_schema.test_s17_resource_id_and_value_edges
+  PASS test_save_schema.test_s18_duplicate_ids_cannot_exist_in_the_save
+  PASS test_server_boundary.test_b01_role_is_claimed_once
+  PASS test_server_boundary.test_b02_store_is_inert_in_a_client_process
+  PASS test_server_boundary.test_b03_client_code_has_no_path_to_the_store
+  PASS test_server_boundary.test_b04_stop_path_rules
+  PASS test_server_boundary.test_b05_only_the_server_role_has_a_transport
+  PASS test_server_boundary.test_b06_network_adapter_cannot_reach_gameplay
+  PASS test_server_boundary.test_b07_client_stop_request_is_create_only
+  PASS test_server_boundary.test_b08_network_gate_allows_only_approved_intents_from_the_session_owner
+  PASS test_server_boundary.test_b09_no_setting_leaves_a_server_without_an_end
+  PASS test_server_motion.test_v01_walks_at_most_walk_speed_in_server_time
+  PASS test_server_motion.test_v02_spamming_inputs_or_long_ms_buys_no_distance
+  PASS test_server_motion.test_v03_stale_replayed_and_bad_inputs_move_nothing
+  PASS test_server_motion.test_v04_cannot_enter_fixtures_or_leave_the_world
+  PASS test_server_motion.test_v05_reconnect_keeps_position_resets_numbering_and_credit
+  PASS test_server_motion.test_v06_max_length_steps_never_tunnel_through_any_collider
+  PASS test_server_motion.test_v07_zero_diagonal_and_clock_edges
+  PASS test_server_motion.test_v08_boundary_contact_on_every_side
+  PASS test_split_save_store.test_x01_split_and_join_are_inverse
+  PASS test_split_save_store.test_x02_save_and_load_round_trip
+  PASS test_split_save_store.test_x03_single_writer_lock
+  PASS test_split_save_store.test_x04_crash_after_journal_commit_replays_new_state
+  PASS test_split_save_store.test_x05_crash_between_world_and_player_files_replays
+  PASS test_split_save_store.test_x06_crash_before_journal_removal_is_idempotent
+  PASS test_split_save_store.test_x07_crash_while_writing_the_journal_keeps_old_state
+  PASS test_split_save_store.test_x08_damaged_journal_fails_closed_and_changes_nothing
+  PASS test_split_save_store.test_x13_intact_journal_with_valid_checksum_still_replays
+  PASS test_split_save_store.test_x14_owner_frozen_mid_write_cannot_be_taken_over
+  PASS test_split_save_store.test_x15_replaced_owner_file_means_lost_lock
+  PASS test_split_save_store.test_x09_g2_save_is_migrated_once_and_kept
+  PASS test_split_save_store.test_x10_broken_g2_save_refuses_and_writes_nothing
+  PASS test_split_save_store.test_x11_player_without_world_refuses
+  PASS test_split_save_store.test_x12_invalid_data_never_written
+  PASS test_split_save_store.test_x16_force_unlock_needs_the_phrase_and_keeps_the_old_lock
+  PASS test_split_save_store.test_x17_unknown_or_foreign_owner_is_never_taken_over
+  PASS test_split_save_store.test_x18_ambiguous_owners_refuse_and_change_nothing
+  PASS test_split_save_store.test_x19_owner_replaced_during_the_takeover_decision
+  PASS test_split_save_store.test_x20_crashed_takeover_mutex_fails_closed_until_manual_recovery
+  PASS test_split_save_store.test_x21_force_unlock_moves_locks_and_touches_no_data
+  PASS test_split_save_store.test_x22_liveness_helpers_fail_closed
+  PASS test_split_save_store.test_x23_migration_never_changes_the_g2_files_and_resumes_after_a_crash
+  PASS test_split_save_store.test_x24_force_unlock_refuses_live_frozen_unknown_and_foreign_owners
+  PASS test_split_save_store.test_x25_release_that_cannot_remove_the_lock_folder_leaves_a_provable_record
+  PASS test_split_save_store.test_x26_migration_state_selection_with_the_g2_source_present
+  PASS test_structure_rules.test_s1_snap_centres
+  PASS test_structure_rules.test_s2_end_to_end_and_corner_walls_do_not_overlap
+  PASS test_structure_rules.test_s3_overlap_box_size_and_height
+  PASS test_structure_rules.test_s4_request_fuzz
+  PASS test_structure_rules.test_s5_ground_fit
+  PASS test_structure_rules.test_s6_edge_key_matches_enclosure_grid
+  PASS test_structure_rules.test_e0_constants
+  PASS test_structure_rules.test_e1_closing_last_gap_with_player_inside_refused
+  PASS test_structure_rules.test_e2_already_enclosed_player_blocks_nothing
+  PASS test_structure_rules.test_e3_window_limit
+  PASS test_structure_rules.test_e4_ring_gaps_escape_and_closing_is_refused
+  PASS test_structure_rules.test_e5_map_clipping
+  PASS test_structure_rules.test_e6_negative_zero_same_cell

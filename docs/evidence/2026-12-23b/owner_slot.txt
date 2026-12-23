@@ -1,0 +1,5 @@
+  PASS standalone started in the DEV slot (user://saves/g3_dev), exit 0
+  PASS legacy slot_1: save.json and .bak byte-identical, nothing added or removed
+  PASS no migration, journal, lock or corrupt-copy artifacts in slot_1
+  PASS the DEV slot (in the throwaway user folder) is the one the game opened
+OWNER SLOT: PASS

@@ -1,0 +1,20 @@
+      NETTEST at rack pos=-4.86,-0.38
+      NETTEST at tree pos=5.92,-1.00
+      NETTEST loop welcome=1 refuse= results=ok-1,ok3 disconnected=false you={"axe":0.0,"nodes":{"oak_1":4.0},"pos":[0.0,0.0,-2.0],"wood":0.0} epoch=1 corrects=ok,ok,ok,ok,ok,ok,ok,ok,ok,ok,ok,ok,ok,ok,ok,ok,ok,ok,ok,ok,ok,ok,ok,ok,ok,ok,ok,ok,ok,ok,ok,ok,ok,ok,ok,ok,ok,ok,ok,ok,ok pos=5.92,-1.00
+  PASS walk to the rack and take the axe, walk to the oak and harvest: ok, ok3
+  PASS on disk: 1 axe, 2 wood
+  PASS no TooFar on the way
+  PASS 40 inputs x 200 ms at once moved only 1.26 m (<= 5 m/s x 0.25 s banked)
+  PASS excess inputs refused (TooFast / rate limit)
+  PASS position field and dir [50,0] ignored; one valid 100 ms input moved 0.5 m (x 1.265,0.0,-2.0 -> 1.76)
+  PASS no correction for the dropped packets (only the valid input answered)
+  PASS n=5 ok, then n=5 and n=3 again: StaleMove, StaleMove
+  PASS reconnect: the welcome reports the same server position (2.27,0.50)
+  PASS another peer's move: WrongSession
+  PASS after a server restart: spawn (0,0,-2)
+  PASS after restart, harvest from spawn: TooFar
+  PASS after restart, take the axe from spawn: TooFar
+  PASS walking into the oak stops at its rim (x=5.00)
+  PASS the world bound holds (x=30.00)
+  PASS no request text in the server log
+NET MOVE: PASS

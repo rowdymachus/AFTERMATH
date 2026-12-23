@@ -397,6 +397,14 @@ If the save cannot be loaded the game does not start and writes nothing.
   from the TEST build `stopctl_testhooks`, which build.sh proves is absent from
   `stopctl`). tests/stop_race.sh is pinned to `fallback` and documents that path.
 
+## Multi-client validation, part 1 (G3.1, 2026-12-23)
+
+`tests/net_multi.py` + `tests/net_bot_cli.gd`: seeded bots contend for the single player
+session, with crashes, restarts and a simulated bad network; invariants are checked against
+the saved files, the server log and every client's answers. The server still has ONE player
+session per world: the next newcomer after the owner leaves gets the same pack and position.
+Real per-player play needs an identity and per-player state decision by the owner.
+
 ## The playable networked scene (2026-12-22, DEV, loopback)
 
 `godot --path <project> -- --client --play-local`: LocalPlay starts its own child server and,

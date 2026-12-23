@@ -1,0 +1,26 @@
+  PASS round 0 seed=100 net=ok: wood=8 left=0 axe=1 sessions=10 owners=4 guests=32 results=156 replays=1 kill-9=2 restarts=0
+  PASS round 1 seed=101 net=bad: wood=8 left=0 axe=1 sessions=7 owners=4 guests=22 results=128 replays=1 kill-9=1 restarts=1
+  PASS round 2 seed=102 net=ok: wood=8 left=0 axe=1 sessions=8 owners=3 guests=34 results=166 replays=2 kill-9=0 restarts=2
+  PASS round 3 seed=103 net=bad: wood=8 left=0 axe=1 sessions=7 owners=3 guests=26 results=119 replays=4 kill-9=1 restarts=1
+  PASS round 4 seed=104 net=ok: wood=8 left=0 axe=1 sessions=11 owners=4 guests=37 results=172 replays=3 kill-9=1 restarts=1
+  PASS round 5 seed=105 net=bad: wood=8 left=0 axe=1 sessions=8 owners=4 guests=22 results=114 replays=3 kill-9=2 restarts=0
+  PASS round 6 seed=106 net=ok: wood=8 left=0 axe=1 sessions=9 owners=4 guests=35 results=173 replays=3 kill-9=0 restarts=2
+  PASS round 7 seed=107 net=bad: wood=8 left=0 axe=1 sessions=6 owners=2 guests=19 results=92 replays=2 kill-9=1 restarts=1
+  PASS round 8 seed=108 net=ok: wood=8 left=0 axe=1 sessions=8 owners=2 guests=34 results=161 replays=1 kill-9=0 restarts=2
+  PASS round 9 seed=109 net=bad: wood=8 left=0 axe=1 sessions=5 owners=3 guests=22 results=122 replays=5 kill-9=2 restarts=0
+  PASS round 10 seed=110 net=ok: wood=8 left=0 axe=1 sessions=7 owners=4 guests=35 results=170 replays=2 kill-9=1 restarts=1
+  PASS round 11 seed=111 net=bad: wood=8 left=0 axe=1 sessions=7 owners=4 guests=19 results=103 replays=3 kill-9=2 restarts=0
+  PASS round 12 seed=112 net=ok: wood=8 left=0 axe=1 sessions=9 owners=3 guests=37 results=171 replays=4 kill-9=2 restarts=0
+  PASS round 13 seed=113 net=bad: wood=8 left=0 axe=1 sessions=10 owners=3 guests=22 results=97 replays=3 kill-9=2 restarts=0
+  PASS round 14 seed=114 net=ok: wood=8 left=0 axe=1 sessions=7 owners=3 guests=36 results=166 replays=6 kill-9=0 restarts=2
+  PASS round 15 seed=115 net=bad: wood=8 left=0 axe=1 sessions=7 owners=3 guests=22 results=105 replays=3 kill-9=1 restarts=1
+  PASS round 16 seed=116 net=ok: wood=8 left=0 axe=1 sessions=6 owners=2 guests=34 results=171 replays=3 kill-9=1 restarts=1
+  PASS round 17 seed=117 net=bad: wood=8 left=0 axe=1 sessions=8 owners=4 guests=22 results=99 replays=0 kill-9=0 restarts=2
+  PASS round 18 seed=118 net=ok: wood=8 left=0 axe=1 sessions=8 owners=3 guests=36 results=166 replays=1 kill-9=1 restarts=1
+  PASS round 19 seed=119 net=bad: wood=8 left=0 axe=1 sessions=8 owners=3 guests=17 results=94 replays=3 kill-9=0 restarts=2
+  PASS coverage: 160 wood and 20 axes over 20 rounds
+  PASS coverage: the session changed hands in 20/20 rounds, 563 guest visits
+  PASS coverage: 53 replays, 20 kill -9, 20 graceful restarts
+  PASS coverage: refusals seen ['AlreadyClaimed', 'BadRequestId', 'Cooldown', 'Depleted', 'NotAvailable', 'TooFar', 'WrongSession']
+  PASS coverage: the simulated bad network lost 670 and duplicated 384 packets
+NET MULTI: PASS
