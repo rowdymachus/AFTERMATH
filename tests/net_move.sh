@@ -11,6 +11,7 @@ P=$(( 28000 + RANDOM % 900 ))
 fail=0
 ok()  { echo "  PASS $1"; }
 bad() { echo "  FAIL $1"; fail=1; }
+pf() { bash "$ROOT/tests/player_file.sh" "$1" "${2:-rowdy}"; }   # that test player's save file
 waitfor() { for i in $(seq 1 150); do grep -q "$2" "$1" && return 0; sleep 0.1; done; return 1; }
 t() { "$GODOT" --headless --path "$ROOT" -s res://tests/net_client_cli.gd -- "$@" 2>&1 | grep "^NETTEST"; }
 expect() { echo "$2" | grep -qE "$3" && ok "$1" || bad "$1: $2"; }
@@ -19,8 +20,8 @@ posx() { echo "$1" | grep -o " pos=[-0-9.]*,[-0-9.]*" | tail -1 | sed 's/ pos=//
 youpos() { echo "$1" | grep -o '"pos":\[[^]]*\]' | head -1 | sed 's/"pos":\[//; s/\]//'; }
 le() { python3 -c "import sys; sys.exit(0 if float('$1') <= float('$2') else 1)"; }
 near() { python3 -c "import sys; a=[float(x) for x in '$1'.split(',')]; b=[float(x) for x in '$2'.split(',')]; sys.exit(0 if len(a)==len(b) and max(abs(x-y) for x,y in zip(a,b)) <= $3 else 1)"; }
-wood() { python3 -c "import json; d=json.load(open('$1/player_local.json')); print(sum(s['quantity'] for s in d['inventory'] if s['item_id']=='wood'))"; }
-axes() { python3 -c "import json; d=json.load(open('$1/player_local.json')); print(sum(s['quantity'] for s in d['inventory'] if s['item_id']=='axe_basic'))"; }
+wood() { python3 -c "import json; d=json.load(open('$(pf "$1")')); print(sum(s['quantity'] for s in d['inventory'] if s['item_id']=='wood'))"; }
+axes() { python3 -c "import json; d=json.load(open('$(pf "$1")')); print(sum(s['quantity'] for s in d['inventory'] if s['item_id']=='axe_basic'))"; }
 start() { local w="$1" p="$2"; shift 2
   "$GODOT" --headless --path "$ROOT" -- --server --world "$w" --port "$p" "$@" > "$w.log" 2>&1 &
   echo $! > "$w.pid"; waitfor "$w.log" "\[server\] ready"; }
@@ -58,12 +59,14 @@ R2=$(t watch $((P+1)) rowdy)
 YP=$(youpos "$R2")
 Y3=$(python3 -c "v='$YP'.split(','); print(v[0]+','+v[2])")
 near "$Y3" "$END" 0.01 && ok "reconnect: the welcome reports the same server position ($END)" || bad "reconnect: walked to $END, welcome says $YP"
-# 6. another peer cannot move the owner
+# 6. another player moves only themselves
 t hold $((P+1)) rowdy > "$DIR/hold.txt" &
 H=$!
 waitfor "$W.log" "peer .* welcomed"; sleep 0.5
-expect "another peer's move: WrongSession" "$(t move $((P+1)) intruder)" "corrects=WrongSession "
-stop "$W"; wait $H
+expect "another player starts at spawn and moves themselves" "$(t move $((P+1)) neighbour)" "corrects=ok pos=0.50,-2.00"
+YP2=$(NETTEST_LIMIT=0.5 t watch $((P+1)) neighbour); wait $H; YP3=$(youpos "$(t watch $((P+1)) rowdy)")
+[ "$YP3" = "$YP" ] && [ "$(youpos "$YP2")" != "$YP" ] && ok "the first player did not move ($YP3)" || bad "positions mixed up: before $YP after $YP3 other $(youpos "$YP2")"
+stop "$W"
 # 7. server restart: position is not saved in this DEV slice -> spawn
 start "$W" $((P+2))
 YP=$(youpos "$(t watch $((P+2)) rowdy)")

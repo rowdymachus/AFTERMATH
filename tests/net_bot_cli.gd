@@ -2,7 +2,8 @@ extends SceneTree
 ## A headless BOT player for tests/net_multi.py (G3.1): a seeded mix of honest play and
 ## abuse over the normal protocol. It prints one JSON line per observation; the harness
 ## checks them together with the server log and the saved files. It judges nothing itself.
-## Usage: godot --headless -s res://tests/net_bot_cli.gd -- <port> <name> <seed> <seconds>
+## Usage: godot --headless -s res://tests/net_bot_cli.gd -- <port> <name> <seed> <seconds> [key of]
+## With "key of" the bot uses another bot's key (a stolen key IS that player: dev identity).
 
 const STEP := 0.05
 
@@ -10,8 +11,8 @@ var net: ClientNet
 var rng := RandomNumberGenerator.new()
 var port := 0
 var bot := ""
+var who := ""
 var left := 0.0
-var owner := false
 var online := false
 var epoch := 0
 var seq := 0
@@ -33,10 +34,12 @@ func _initialize() -> void:
 	bot = a[1]
 	rng.seed = a[2].to_int()
 	left = a[3].to_float()
+	who = a[4] if a.size() > 4 else bot
 
 
 func say(d: Dictionary) -> void:
 	d["bot"] = bot
+	d["who"] = who
 	d["ms"] = int(Time.get_unix_time_from_system() * 1000.0)
 	print("BOT ", JSON.stringify(d))
 
@@ -64,7 +67,7 @@ func _process(delta: float) -> bool:
 	for ev in net.poll():
 		match ev["kind"]:
 			"connected":
-				net.send({"type": "hello", "name": bot, "key": Crypto.new().generate_random_bytes(16).hex_encode()})
+				net.send({"type": "hello", "name": bot, "key": ("nettest:" + who).sha256_text().left(32)})
 			"disconnected":
 				_drop(rng.randf_range(0.1, 0.8))
 				return false
@@ -91,7 +94,6 @@ func _drop(again: float) -> void:
 		net.close()
 	net = null
 	online = false
-	owner = false
 	pending.clear()
 	retry = again
 
@@ -101,30 +103,26 @@ func _on_message(m: Dictionary) -> void:
 		"welcome":
 			var you: Dictionary = m["you"] if typeof(m.get("you")) == TYPE_DICTIONARY else {}
 			online = true
-			owner = not you.is_empty()
 			epoch = int(m.get("epoch", 0))
 			seq = 0
 			n = 0
 			wait = 0.0
-			stay = rng.randf_range(1.0, 5.0) if owner else rng.randf_range(0.3, 2.0)
-			if owner:
-				has_axe = int(you["axe"]) > 0
-				pos = Vector2(you["pos"][0], you["pos"][2])
-				say({"t": "welcome", "epoch": epoch, "wood": int(you["wood"]), "axe": int(you["axe"]), "left": int(you["nodes"]["oak_1"])})
-			else:
-				say({"t": "guest", "epoch": epoch})
+			stay = rng.randf_range(2.0, 7.0)
+			has_axe = int(you["axe"]) > 0
+			pos = Vector2(you["pos"][0], you["pos"][2])
+			say({"t": "welcome", "epoch": epoch, "wood": int(you["wood"]), "axe": int(you["axe"]), "left": int(you["nodes"]["oak_1"])})
 		"correct":
 			pos = Vector2(m["pos"][0], m["pos"][2])
-			if not owner and m.get("ok") == true:
-				say({"t": "guest_moved"})
 		"result":
 			var s := int(m.get("seq", 0))
 			var p: Array = pending.get(s, ["?", "?"])
 			if m.get("ok") == true and p[0] == "take_tool":
 				has_axe = true
 				greedy = 2
-			say({"t": "result", "owner": owner, "kind": p[0], "rid": p[1], "ok": m.get("ok") == true, "reason": str(m.get("reason", "")),
+			say({"t": "result", "kind": p[0], "rid": p[1], "ok": m.get("ok") == true, "reason": str(m.get("reason", "")),
 				"replayed": m.get("replayed") == true, "remaining": m.get("remaining"), "quantity": m.get("quantity")})
+		"world":
+			say({"t": "world", "left": m["nodes"]["oak_1"]})
 		"refuse":
 			say({"t": "refuse", "reason": str(m.get("reason"))})
 
@@ -140,13 +138,6 @@ func _intent(kind: String, rid: Variant) -> void:
 
 func _act() -> void:
 	wait -= STEP
-	if not owner:
-		if wait <= 0.0:                 # a guest tries everything the owner may do
-			wait = 0.25
-			_intent(["harvest", "take_tool"][rng.randi() % 2], "%d:%d" % [rng.randi_range(1, 60), rng.randi_range(1, 5)])
-			n += 1
-			net.send({"type": "move", "n": n, "dir": [1, 0], "ms": 100})
-		return
 	var rack := Vector2(HeartlandLayout.RACK_POS.x, HeartlandLayout.RACK_POS.z)
 	var oak := Vector2(HeartlandLayout.TREE_POS.x, HeartlandLayout.TREE_POS.z)
 	var goal := oak if has_axe else rack

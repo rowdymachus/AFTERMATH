@@ -14,7 +14,7 @@ bad() { echo "  FAIL $1"; fail=1; }
 # world content hash, ignoring world.lock (heartbeat) and the player doc, which a welcome
 # legitimately rewrites (a fresh request-id epoch, ledger v2; checked separately below), and
 # the .bak copies that any save leaves (world.json itself must stay byte-identical).
-tree_hash() { (cd "$1" 2>/dev/null && find . -path ./world.lock -prune -o -name 'player_local.json*' -prune -o -name '*.bak' -prune -o -print0 | sort -z | xargs -0 -I{} sh -c 'if [ -f "{}" ]; then echo "{} $(sha256sum < "{}")"; else echo "{} dir"; fi') | sha256sum; }
+tree_hash() { (cd "$1" 2>/dev/null && find . -path ./world.lock -prune -o -name 'player_*.json*' -prune -o -name world.json -prune -o -name '*.bak' -prune -o -print0 | sort -z | xargs -0 -I{} sh -c 'if [ -f "{}" ]; then echo "{} $(sha256sum < "{}")"; else echo "{} dir"; fi') | sha256sum; }
 waitfor() { for i in $(seq 1 150); do grep -q "$2" "$1" && return 0; sleep 0.1; done; return 1; }
 srv() { "$GODOT" --headless --path "$ROOT" -- --server "$@" 2>&1; }
 cli() { "$GODOT" --headless --path "$ROOT" -- --client "$@" 2>&1; }
@@ -26,7 +26,7 @@ expect() { # name, line, pattern
 srv --world "$W" --port $PORT --seed-planks 4 > "$DIR/s1.txt" &
 S1=$!
 waitfor "$DIR/s1.txt" "\[server\] ready" && ok "server listening on 127.0.0.1:$PORT" || bad "server start: $(cat "$DIR/s1.txt")"
-before=$(tree_hash "$W"); cp "$W/player_local.json" "$DIR/player_before.json" 2>/dev/null; lock_before=$(cat "$W/world.lock/owner.json" | grep -o '"pid":[0-9]*')
+before=$(tree_hash "$W"); cp "$W/world.json" "$DIR/world_before.json"; cp "$W/player_local.json" "$DIR/local_before.json"; lock_before=$(cat "$W/world.lock/owner.json" | grep -o '"pid":[0-9]*')
 
 # 1. the real client process: connect, hello, welcome, bye
 c=$(cli --port $PORT --name rowdy --quit-after-welcome); cc=$?
@@ -48,7 +48,8 @@ expect "reconnect isolation: 15 bad, leave, 10 bad + hello -> welcomed (fresh gu
 t hold $PORT twin > "$DIR/h1.txt" &
 H1=$!
 waitfor "$DIR/s1.txt" "welcomed" ; sleep 0.5
-expect "second peer with a name in use: refused NameInUse" "$(t ok $PORT twin)" "welcome=0 refuse=NameInUse .*disconnected=true"
+expect "another player with a name in use: refused NameInUse" "$(NETTEST_AS=someone t ok $PORT twin)" "welcome=0 refuse=NameInUse .*disconnected=true"
+expect "the same player (key) twice at once: refused AlreadyConnected" "$(NETTEST_AS=twin t ok $PORT twin2)" "welcome=0 refuse=AlreadyConnected .*disconnected=true"
 expect "another name connects alongside" "$(t ok $PORT other)" "welcome=1 .*disconnected=false"
 
 # 4. bounded logging: no attacker text ever reaches the log, and each peer has few lines
@@ -57,20 +58,17 @@ grep -q "Unicode parsing error" "$DIR/s1.txt" && bad "engine logged invalid UTF-
 maxper=$(grep -o "^\[net\] peer [0-9]*" "$DIR/s1.txt" | sort | uniq -c | sort -rn | head -1 | awk '{print $1}')
 [ "${maxper:-99}" -le 5 ] && ok "at most $maxper log lines for any one peer (connected/welcomed/refused/closed)" || bad "a peer produced $maxper lines"
 
-# 5. the server alone owns the store; client processes changed nothing in the world
-[ "$before" = "$(tree_hash "$W")" ] && ok "world tree byte-identical after all client activity (player doc checked below)" || bad "world changed during handshakes"
-# the player doc may differ ONLY in applied_requests (welcome epochs); nothing else changed
-python3 - "$DIR/player_before.json" "$W/player_local.json" <<'PY' && ok "player doc: only request-id epochs changed (no inventory/claim/position change)" || bad "player doc changed beyond the epoch ledger"
-import json, sys
-def load(p):
-    try:
-        d = json.load(open(p))
-    except FileNotFoundError:
-        d = {}
-    d.pop("applied_requests", None)
-    return d
-a, b = load(sys.argv[1]), load(sys.argv[2])
-sys.exit(0 if a == b else 1)
+# 5. the server alone owns the store. Joining creates one player file each and issues
+#    request-id epochs; nothing else in the world changes and nothing is created twice
+[ "$before" = "$(tree_hash "$W")" ] && ok "no other file in the world folder changed" || bad "world changed during handshakes"
+cmp -s "$DIR/local_before.json" "$W/player_local.json" && ok "player_local.json byte-identical (the backup of the old pack)" || bad "player_local.json changed"
+python3 - "$DIR/world_before.json" "$W" <<'PY' && ok "world.json: only 'who took over the old pack' was added; 4 planks exist once, every other player file is empty" || bad "joins changed more than they may"
+import glob, json, sys
+a, b = json.load(open(sys.argv[1])), json.load(open(sys.argv[2] + "/world.json"))
+who = b.pop("local_profile_adopted_by")
+files = {f.split("player_")[1][:-5]: json.load(open(f)) for f in glob.glob(sys.argv[2] + "/player_k*.json")}
+packs = {k: sum(s["quantity"] for s in d["inventory"]) for k, d in files.items()}
+sys.exit(0 if a == b and packs.pop(who) == 4 and len(packs) >= 5 and not any(packs.values()) and all(d["player_id"] == k for k, d in files.items()) else 1)
 PY
 [ "$lock_before" = "$(cat "$W/world.lock/owner.json" | grep -o '"pid":[0-9]*')" ] && ok "world.lock still names the server process" || bad "lock owner changed"
 ls "$ROOT" | grep -q "^world" && bad "a client created world files in the project" || ok "no world files created in the project"
@@ -93,7 +91,7 @@ late=$(t ok $PORT latecomer)
 expect "hello during the drain: refused ShuttingDown (ServerMain.greet gate)" "$late" "welcome=0 refuse=ShuttingDown .*disconnected=true"
 wait $S2; s2code=$?; wait $H2
 grep -q "draining: 1 peer" "$DIR/s2.txt" && grep -q "refuse=ShuttingDown" "$DIR/h2.txt" && ok "the welcomed peer was told before the save" || bad "drain: $(cat "$DIR/s2.txt")"
-[ $s2code -eq 0 ] && grep -q "final save ok=true" "$DIR/s2.txt" && ok "final save after the drain, exit 0" || bad "dirty stop: $s2code"
+[ $s2code -eq 0 ] && ! grep -q "save.*failed\|INCOMPLETE" "$DIR/s2.txt" && ok "stopped after the drain with everything saved, exit 0" || bad "dirty stop: $s2code"
 r=$(srv --world "$W" --run-seconds 1.5)
 echo "$r" | grep -q "planks=6" && ok "restart shows the change (4 + 2 planks)" || bad "restart: $r"
 

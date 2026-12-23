@@ -1,0 +1,28 @@
+  PASS ready: scene starts at the server's spawn with the server's empty pack
+  PASS walked to the rack; shown position = server position (-4.86,-0.38)
+  PASS refused while too far: the pack stays empty (nothing shown that the server did not grant)
+  PASS took the axe and chopped the oak from the scene; pack shows both
+  PASS no visible position jumps while walking (max 0.001 m)
+  PASS closing the window: native stop request, server saved and exited 0, client exit 0
+  PASS on disk: 1 axe, 2 wood
+  PASS after a server restart: pack kept, back at spawn
+  PASS out of reach: the server refuses (TooFar)
+  PASS second axe refused (AlreadyClaimed), still 1 axe
+  PASS server frozen 1.2 s mid-walk: client corrected by 0.275 m, then agrees with the server
+  PASS the frozen time bought no distance; same connection, clean exit
+  PASS dropped: welcomed back by the same child at the same position
+  PASS movement works after the reconnect
+  PASS frozen server: connection loss noticed, reconnected after the thaw, movement works, clean exit
+  PASS server killed mid-walk: reported, client exit 9, not restarted, no fallback
+  PASS the client wrote nothing after the server died
+  PASS no helper: played, stop refused and reported, exit 12, no stop entry created
+  PASS the child server was left running, not killed
+  PASS still running 1.5 s later: it waits for its own idle stop
+  PASS it then exited cleanly ('stopped, lock released'), not killed by the client
+  PASS it stopped by itself when idle; lock released
+  PASS child killed during the reconnect: reported, exit 9, not restarted
+  PASS F6 scene without helper and without a main scene setting: playable
+  PASS reopened at once: waited for the old server, then started with the saved pack
+  PASS both servers ended by themselves (15 s idle stop without the helper)
+  PASS idle stop 'off' is not accepted: the child still gets the 60 s default
+PLAY SCENE: PASS

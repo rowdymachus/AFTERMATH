@@ -82,7 +82,8 @@ func _connect() -> void:
 
 
 func _hello(v: int = 1) -> void:
-	var key := "ab".repeat(16)
+	var who := OS.get_environment("NETTEST_AS")               # act with another test player's key
+	var key := ("nettest:" + (who if who != "" else player)).sha256_text().left(32)   # one identity per test name
 	if v == 1:
 		net.send({"type": "hello", "name": player, "key": key})
 	else:

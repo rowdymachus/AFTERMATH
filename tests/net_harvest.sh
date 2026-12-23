@@ -15,12 +15,13 @@ NEAR="5,0,0"                      # 1 m from oak_1 at (6,0,0); spawn (0,0,-2) is
 fail=0
 ok()  { echo "  PASS $1"; }
 bad() { echo "  FAIL $1"; fail=1; }
+pf() { bash "$ROOT/tests/player_file.sh" "$1" "${2:-rowdy}"; }   # that test player's save file
 waitfor() { for i in $(seq 1 150); do grep -q "$2" "$1" && return 0; sleep 0.1; done; return 1; }
 t() { "$GODOT" --headless --path "$ROOT" -s res://tests/net_client_cli.gd -- "$@" 2>&1 | grep "^NETTEST"; }
 t2() { t "$@"; }
 expect() { echo "$2" | grep -qE "$3" && ok "$1" || bad "$1: $2"; }
 # wood / oak_1 remaining as saved on disk
-wood() { python3 -c "import json,sys; d=json.load(open('$1/player_local.json')); print(sum(s['quantity'] for s in d['inventory'] if s['item_id']=='wood'))"; }
+wood() { python3 -c "import json,sys; d=json.load(open('$(pf "$1")')); print(sum(s['quantity'] for s in d['inventory'] if s['item_id']=='wood'))"; }
 left() { python3 -c "import json; d=json.load(open('$1/world.json')); r=d['resources'].get('oak_1'); print(r['remaining'] if r else 4)"; }
 start() { # world, port, extra...
   local w="$1" p="$2"; shift 2
@@ -46,12 +47,14 @@ sleep 1   # past the 0.9 s cooldown of the spam's one success (cooldown is check
 # the 200-char node id breaks the protocol's 128-char string limit: dropped at the edge
 # (a strike, no result), so only 4 results come back
 expect "unknown node / bad id / craft / missing request id: refused; over-long id dropped at the edge" "$(t harvest_bad $P rowdy)" "results=UnknownNode,BadIntent,NotAvailable,BadRequestId "
-# 5. wrong session: a second peer may connect but cannot act for the session owner
+# 5. a second player harvests at the same time: into THEIR pack, from the SAME tree
 t hold $P rowdy > "$DIR/hold.txt" &
 H=$!
 waitfor "$W.log" "peer .* welcomed" ; sleep 0.5
-expect "another peer's harvest: WrongSession" "$(t harvest $P intruder)" "welcome=1 .*results=WrongSession "
-[ "$(wood "$W")" = "$w_after_spam" ] && ok "no change from refused requests" || bad "refused requests changed wood: $(wood "$W")"
+l0=$(left "$W")
+expect "a second player harvests while the first is connected: ok" "$(t harvest $P neighbour)" "welcome=1 .*results=ok$((l0-1)) .*\"wood\":0"
+nb=$(python3 -c "import json; d=json.load(open('$(pf "$W" neighbour)')); print(sum(s['quantity'] for s in d['inventory'] if s['item_id']=='wood'))")
+[ "$(wood "$W")" = "$w_after_spam" ] && [ "$nb" = 2 ] && [ "$(left "$W")" = $((l0-1)) ] && ok "their own 2 wood, the first player's pack unchanged, one unit less on the shared tree" || bad "packs: $(wood "$W") $nb left=$(left "$W")"
 stop "$W"; wait $H
 grep -q "attacker\|ATTACKER" "$W.log" && bad "request text logged" || ok "no request text in the server log"
 

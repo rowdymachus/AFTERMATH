@@ -29,7 +29,7 @@ const REASONS: Dictionary = {
 	"NothingThere": "nothing to use there",
 	"UnknownStructure": "no wall there",
 	"NotAvailable": "not possible yet",
-	"WrongSession": "someone else is playing here",
+	"WrongSession": "not joined",
 	"ShuttingDown": "the server is stopping",
 	"RateLimited": "too fast, slow down",
 	"BadIntent": "invalid action",

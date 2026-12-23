@@ -70,6 +70,14 @@ func test_b03_client_code_has_no_path_to_the_store() -> bool:
 			for word in ["remove", "rename", "copy", "make_dir_recursive", "WRITE", "store_", "FileAccess"]:
 				check(not word in code, "%s: the stop capability must not use %s" % [path, word])
 			check("static func request_stop() ->" in code, "request_stop() takes no path argument")
+		if path.ends_with("dev_identity.gd"):
+			# owner approval 2026-12-23: exactly one key file in user://, never a save
+			check('const PATH := "user://dev_identity.key"' in code, "one fixed key file")
+			check(not "saves" in code, "the identity file is not in the saves folder")
+			for call in ["FileAccess.file_exists(", "FileAccess.open(tmp, FileAccess.WRITE)", "FileAccess.get_file_as_string(path)",
+					"DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp))", "DirAccess.rename_absolute(ProjectSettings.globalize_path(tmp), ProjectSettings.globalize_path(path))"]:
+				check(call in code, "dev_identity.gd: expected call %s" % call)
+				code = code.replace(call, "")
 		for word in forbidden:
 			check(not word in code, "%s references %s" % [path, word])
 	# and no game code (outside tests) calls the test-only role setter
@@ -139,8 +147,9 @@ func test_b06_network_adapter_cannot_reach_gameplay() -> bool:
 			code += line + "\n"
 	check("server.greet(" in code, "hello goes through ServerMain.greet()")
 	check("server.network_request(" in code, "intents go through ServerMain.network_request()")
+	check("server.world_nodes(" in code, "shared node state comes from ServerMain.world_nodes()")
 	check("server.network_move(" in code, "movement inputs go through ServerMain.network_move()")
-	code = code.replace("server.network_request(", "").replace("server.network_move(", "")
+	code = code.replace("server.network_request(", "").replace("server.network_move(", "").replace("server.world_nodes(", "")
 	for word in ["GameSession", "session", "request(", "SplitSaveStore", "store", "WorldAdapter", "handle_intent", "FileAccess", "DirAccess"]:
 		check(not word in code, "server_net.gd references %s" % word)
 	return true
@@ -211,17 +220,16 @@ func _b07_once(mode: String) -> void:
 
 
 
-func test_b08_network_gate_allows_only_approved_intents_from_the_session_owner() -> bool:
+func test_b08_network_gate_allows_only_approved_intents_from_joined_players() -> bool:
 	var h := {"kind": "harvest", "node_id": "oak_1"}
-	check_eq(ServerMain.network_gate(h, "rowdy", "rowdy", false), "", "owner harvest passes the gate")
-	check_eq(ServerMain.network_gate(h, "rowdy", "rowdy", true), "ShuttingDown")
-	check_eq(ServerMain.network_gate(h, "other", "rowdy", false), "WrongSession", "another peer:")
-	check_eq(ServerMain.network_gate(h, "rowdy", "", false), "WrongSession", "no session owner:")
-	check_eq(ServerMain.network_gate({"kind": "take_tool"}, "rowdy", "rowdy", false), "", "take_tool (starter axe) passes the gate")
+	check_eq(ServerMain.network_gate(h, true, false), "", "a joined player's harvest passes the gate")
+	check_eq(ServerMain.network_gate(h, true, true), "ShuttingDown")
+	check_eq(ServerMain.network_gate(h, false, false), "WrongSession", "not joined:")
+	check_eq(ServerMain.network_gate({"kind": "take_tool"}, true, false), "", "take_tool (starter axe) passes the gate")
 	for k in ["craft", "place", "dismantle", "move", "teleport", "drop", "give", "sell"]:
-		check_eq(ServerMain.network_gate({"kind": k}, "rowdy", "rowdy", false), "NotAvailable", "%s:" % k)
+		check_eq(ServerMain.network_gate({"kind": k}, true, false), "NotAvailable", "%s:" % k)
 	for bad in [null, 5, "harvest", [], {"kind": 3}, {}]:
-		check_eq(ServerMain.network_gate(bad, "rowdy", "rowdy", false), "BadIntent", "%s:" % str(bad))
+		check_eq(ServerMain.network_gate(bad, true, false), "BadIntent", "%s:" % str(bad))
 	check_eq(ServerMain.NETWORK_INTENTS, ["harvest", "take_tool"], "exactly the approved network intents:")
 	return true
 

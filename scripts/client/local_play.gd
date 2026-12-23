@@ -45,6 +45,7 @@ var _quit_after_welcome := false
 var _hold := false
 var _idle := IDLE_DEFAULT
 var _pid := -1
+var _key := ""
 var _net: ClientNet
 var _t := 0.0
 var _since_start := 0.0
@@ -83,6 +84,11 @@ func _ready() -> void:
 	var di := args.find("--test-drive")
 	if di >= 0 and di + 1 < args.size():
 		_drive = PlayScript.new(args[di + 1])
+	var me := DevIdentity.load_or_create()
+	if not me["ok"]:
+		_fail("cannot play: " + me["reason"])
+		return
+	_key = me["key"]
 	get_tree().auto_accept_quit = false   # closing the window stops the server first
 	_start_child()
 
@@ -102,6 +108,18 @@ func _start_child() -> void:
 	_since_start = 0.0
 	_retry_in = 0.3
 	print("[launcher] started server pid %d on 127.0.0.1:%d (world %s)" % [_pid, _port, world.get_file()])
+
+
+## Nothing to play: say why, on screen too when there is no console, then exit 9.
+func _fail(text: String) -> void:
+	print("[launcher] ", text)
+	_phase = "failed"
+	if not show_status:
+		get_tree().quit(9)
+		return
+	status.emit("Sorry: " + text)
+	_exit_in = 8.0
+	_exit_code = 9
 
 
 func _child_code() -> int:
@@ -150,13 +168,7 @@ func _tick_connection(delta: float) -> void:
 			return
 		var text := "server %s (exit %d: %s); not playing, no local fallback" % [
 			"could not start" if not _welcomed else "stopped", code, EXIT_MEANING.get(code, "unexpected")]
-		print("[launcher] ", text)
-		if show_status:
-			status.emit("Sorry, the " + text)
-			_exit_in = 8.0
-			_exit_code = 9
-			return
-		get_tree().quit(9)
+		_fail(text)
 		return
 	if _net == null:
 		_retry_in -= delta
@@ -167,8 +179,7 @@ func _tick_connection(delta: float) -> void:
 	for ev in _net.poll():
 		match ev["kind"]:
 			"connected":
-				var key := Crypto.new().generate_random_bytes(16).hex_encode()
-				_net.send({"type": "hello", "name": _name, "key": key})
+				_net.send({"type": "hello", "name": _name, "key": _key})
 			"message":
 				var m: Dictionary = ev["msg"]
 				if m["type"] == "welcome" and not _greeted:
@@ -202,7 +213,7 @@ func _tick_connection(delta: float) -> void:
 						add_child(_scene)
 					_scene.on_welcome(m)
 					status.emit("")
-				elif _greeted and _scene != null and m["type"] in ["correct", "result"]:
+				elif _greeted and _scene != null and m["type"] in ["correct", "result", "world"]:
 					_scene.on_message(m)
 				elif m["type"] == "refuse":
 					print("[client] refused: ", str(m.get("reason")))

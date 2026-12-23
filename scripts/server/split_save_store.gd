@@ -401,7 +401,69 @@ func save(combined: Dictionary, now: int = -1) -> Dictionary:
 	if problem != "":
 		return {"ok": false, "reason": "refusing to write invalid save: " + problem}
 	var parts := split(combined, player_id)
-	var files := {WORLD_BASE: parts["world"], _player_base(): parts["player"]}
+	return _save_files({WORLD_BASE: parts["world"], _player_base(): parts["player"]}, now)
+
+
+## Several players (G3.1, owner approval 2026-12-23): the shared world document plus every
+## given player document, in ONE journal commit. A crash leaves all of them old or all new,
+## so a tree unit can never be gone without its wood, or the other way round.
+## `players`: {player_id: player document}. Files of other players are not touched.
+func save_docs(world: Dictionary, players: Dictionary, now: int = -1) -> Dictionary:
+	if not allowed:
+		return {"ok": false, "reason": "NotServer"}
+	if not holds_lock():
+		return {"ok": false, "reason": "no lock: another process may own this world"}
+	var files := {WORLD_BASE: world}
+	for id in players:
+		if not valid_player_id(id) or players[id].get("player_id") != id:
+			return {"ok": false, "reason": "bad player id"}
+		files["player_" + id] = players[id]
+	return _save_files(files, now if now >= 0 else int(Time.get_unix_time_from_system()))
+
+
+## "local" (the single-player profile) or "k" + 32 hex digits (id_from_key).
+static func valid_player_id(id: Variant) -> bool:
+	if typeof(id) != TYPE_STRING:
+		return false
+	return id == "local" or (id.length() == 33 and id[0] == "k" and id.substr(1).is_valid_hex_number() and id == id.to_lower())
+
+
+## The player file is named after a hash, so the key itself is never stored or logged.
+static func id_from_key(key: String) -> String:
+	return "k" + ("aftermath-player:" + key).sha256_text().left(32)
+
+
+## Ids of every keyed player profile in this world (not "local").
+func player_ids() -> Array:
+	var out := {}
+	for f in DirAccess.get_files_at(dir_path):
+		var base := f.trim_suffix(".bak").trim_suffix(".json")
+		if base != f and base.begins_with("player_") and base != "player_local" and valid_player_id(base.trim_prefix("player_")):
+			out[base.trim_prefix("player_")] = true
+	return out.keys()
+
+
+## One player's document. {"ok", "doc", "source": "new"|..., "notes", "reason"}. An
+## unreadable profile is refused, never replaced by an empty one.
+func load_player(id: String, now: int) -> Dictionary:
+	if not allowed or not holds_lock() or not valid_player_id(id):
+		return {"ok": false, "doc": {}, "source": "", "notes": [], "reason": "not available"}
+	if FileAccess.file_exists(_p(JOURNAL)):
+		# only after a save that failed half way: this file may be the old half
+		return {"ok": false, "doc": {}, "source": "", "notes": [], "reason": "an unfinished save must be completed first"}
+	var r := LocalSaveBackend.new(dir_path, "player_" + id).load_save(now)
+	if not r["ok"]:
+		return {"ok": false, "doc": {}, "source": "", "notes": r["notes"], "reason": r["reason"]}
+	var doc: Dictionary = r["data"]
+	if r["source"] == "new":
+		doc["role"] = "player"
+		doc["player_id"] = id
+	elif doc.get("player_id") != id:
+		return {"ok": false, "doc": {}, "source": "", "notes": r["notes"], "reason": "the file belongs to another player"}
+	return {"ok": true, "doc": doc, "source": r["source"], "notes": r["notes"], "reason": ""}
+
+
+func _save_files(files: Dictionary, now: int) -> Dictionary:
 	for base in files:
 		var p := SaveSchema.check_invariants(files[base])
 		if p != "":
@@ -566,7 +628,7 @@ func load_save(now: int) -> Dictionary:
 		return fail.call("player: " + pl["reason"])
 
 	if w["source"] == "new":
-		if pl["source"] != "new":
+		if pl["source"] != "new" or not player_ids().is_empty():
 			return fail.call("player file without a world file: refusing to start a new world under it")
 		var legacy := LocalSaveBackend.new(dir_path, LEGACY_BASE)
 		var had_legacy := FileAccess.file_exists(_p("save.json")) or FileAccess.file_exists(_p("save.json.bak"))

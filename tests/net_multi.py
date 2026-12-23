@@ -3,18 +3,18 @@
 loopback (tests/net_bot_cli.gd). Each round is a fresh disposable world, a seeded mix of
 play and abuse, and server crashes (kill -9) or graceful restarts in the middle.
 
-LIMIT OF THE CURRENT SERVER: one player session per world. The first welcomed client owns
-it; others are guests (WrongSession); when the owner leaves, the next newcomer owns the
-SAME pack and position. So this tests contention for that one session, not two players.
+Four bots are four PLAYERS (own key -> own pack, axe claim, position, request ids) racing
+for one shared oak of 4 units. A fifth bot, the thief, uses bot0's key: that makes it the
+same player (dev identity, not security), never at the same time as bot0.
 
 Rounds with "net=bad" go through a UDP relay on loopback that delays, reorders, duplicates
 and loses packets: SIMULATED network conditions, not a real bad network.
 Usage: tests/net_multi.py <godot> [rounds] [first seed]
 """
-import json, os, random, re, select, shutil, signal, socket, subprocess, sys, tempfile, threading, time
+import glob, hashlib, json, os, random, re, select, shutil, signal, socket, subprocess, sys, tempfile, threading, time
 GODOT = sys.argv[1]; ROUNDS = int(sys.argv[2]) if len(sys.argv) > 2 else 10; SEED = int(sys.argv[3]) if len(sys.argv) > 3 else 1
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BOTS = 4; SECONDS = 20; failed = False
+PLAYERS = 4; BOTS = 5; SECONDS = 20; failed = False
 ENV = dict(os.environ)
 
 def check(ok, text):
@@ -61,12 +61,17 @@ def server(world, port, log):
         time.sleep(0.05)
     return p
 
+def pid(name):
+    h = lambda t: hashlib.sha256(t.encode()).hexdigest()[:32]
+    return "k" + h("aftermath-player:" + h("nettest:" + name))
+
 def files(world):
-    w = json.load(open(world + "/world.json")); p = json.load(open(world + "/player_local.json"))
-    count = lambda item: sum(int(s["quantity"]) for s in p["inventory"] if s["item_id"] == item)
-    node = w.get("resources", {}).get("oak_1", {})
-    left = node.get("remaining", 4) if isinstance(node, dict) else node
-    return {"wood": count("wood"), "axe": count("axe_basic"), "claim": p.get("claims", {}).get("starter_axe") is True, "left": int(left)}
+    w = json.load(open(world + "/world.json")); node = w.get("resources", {}).get("oak_1", {"remaining": 4}); out = {}
+    for f in glob.glob(world + "/player_k*.json"):
+        p = json.load(open(f)); count = lambda item: sum(int(s["quantity"]) for s in p["inventory"] if s["item_id"] == item)
+        out[p["player_id"]] = {"wood": count("wood"), "axe": count("axe_basic"), "claim": p.get("claims", {}).get("starter_axe") is True,
+                               "other": [s for s in p["inventory"] if s["item_id"] not in ("wood", "axe_basic")]}
+    return out, int(node["remaining"])
 
 def round_(i, seed, tmp):
     rng = random.Random(seed); bad_net = i % 2 == 1; port = 30000 + rng.randrange(2000) * 2
@@ -75,7 +80,7 @@ def round_(i, seed, tmp):
     if srv is None: check(False, f"round {i}: server did not start"); return None
     relay = None; bport = port
     if bad_net: bport = port + 1; relay = Relay(bport, port, seed); relay.start()
-    bots = [subprocess.Popen([GODOT, "--headless", "--path", ROOT, "-s", "res://tests/net_bot_cli.gd", "--", str(bport), f"bot{b}", str(seed * 10 + b), str(SECONDS)],
+    bots = [subprocess.Popen([GODOT, "--headless", "--path", ROOT, "-s", "res://tests/net_bot_cli.gd", "--", str(bport), f"bot{b}", str(seed * 10 + b), str(SECONDS)] + (["bot0"] if b == PLAYERS else []),
             stdout=open(f"{tmp}/b{i}_{b}.txt", "w"), stderr=subprocess.STDOUT, env=ENV) for b in range(BOTS)]
     kills = stops = 0; codes = []
     for at in sorted(rng.uniform(3, SECONDS - 4) for _ in range(2)):
@@ -92,40 +97,40 @@ def round_(i, seed, tmp):
         txt = open(f"{tmp}/b{i}_{b}.txt").read(); bot_err += txt.count("SCRIPT ERROR")
         ev += [json.loads(l[4:]) for l in txt.splitlines() if l.startswith("BOT ")]
     ev.sort(key=lambda e: e["ms"])
-    d = files(world); res = [e for e in ev if e["t"] == "result"]; good = [e for e in res if e["ok"]]
+    d, left = files(world); res = [e for e in ev if e["t"] == "result"]; good = [e for e in res if e["ok"]]
     problems = []
     def need(c, t):
         if not c: problems.append(t)
-    done = len(re.findall(r"\[server\] harvest by \S+: ok=true", slog)); takes = len(re.findall(r"\[server\] take_tool by \S+: ok=true", slog))
-    need(d["wood"] == 2 * (4 - d["left"]), f"wood {d['wood']} does not match the oak ({d['left']} left): duplicated or lost")
-    need(done <= d["wood"] // 2 <= done + kills, f"{done} harvests executed but {d['wood']} wood on disk (kills={kills})")
-    need(d["axe"] <= 1 and d["claim"] == (d["axe"] == 1) and takes <= 1, f"axe={d['axe']} claim={d['claim']} takes={takes}")
-    need(all(e["owner"] for e in good), "a guest's request succeeded")
-    need(not any(e["t"] == "guest_moved" for e in ev), "a guest moved the player")
-    need(all(e["reason"] in ("WrongSession", "RateLimited", "ShuttingDown", "NotAvailable") for e in res if not e["owner"]), "guest got another answer: " + str({e["reason"] for e in res if not e["owner"]}))
+    names = {pid(f"bot{b}"): f"bot{b}" for b in range(PLAYERS)}
+    need(set(d) <= set(names), f"unknown player files {set(d) - set(names)}")
+    total = sum(p["wood"] for p in d.values())
+    need(total == 2 * (4 - left), f"{total} wood in all packs does not match the oak ({left} left): duplicated or lost")
+    done = len(re.findall(r"\[server\] harvest by \S+: ok=true", slog))
+    need(done <= total // 2 <= done + kills, f"{done} harvests executed but {total} wood on disk (kills={kills})")
+    need(all(p["axe"] <= 1 and p["claim"] == (p["axe"] == 1) and not p["other"] for p in d.values()), f"axes/claims: {d}")
     need(not any(e["ok"] and e["kind"] not in ("harvest", "take_tool") for e in res), "a forbidden action succeeded")
+    need(not any(e["reason"] == "WrongSession" for e in res), "a joined player was told WrongSession")
     by = {}
-    for e in good: by.setdefault((e["kind"], e["rid"]), []).append(e)
-    fresh = [k for k, v in by.items() if sum(not e["replayed"] for e in v) > 1]
-    # two answers with the same SEQ are the peer cache's copy of one execution, so judge by content
+    for e in good: by.setdefault((e["who"], e["kind"], e["rid"]), []).append(e)
     for k, v in by.items(): need(len({(e["remaining"], e["quantity"]) for e in v}) == 1, f"request {k} got different answers: {v}")
-    need(len([k for k in by if k[0] == "harvest"]) <= d["wood"] // 2, "more different harvests confirmed to clients than exist on disk")
-    rem = sorted(int(v[0]["remaining"]) for k, v in by.items() if k[0] == "harvest" and v[0]["remaining"] is not None)
-    need(len(rem) == len(set(rem)), f"two different requests both took the same unit: {rem}")
-    wel = [e for e in ev if e["t"] == "welcome"]; ep = [e["epoch"] for e in wel]
-    need(len(ep) == len(set(ep)), "a request-id epoch was issued twice")
-    for f, up in (("wood", 1), ("axe", 1), ("left", -1)):
-        s = [e[f] * up for e in sorted(wel, key=lambda e: e["epoch"])]
-        need(s == sorted(s), f"{f} went backwards between welcomes (lost progress): {s}")
+    units = [int(v[0]["remaining"]) for k, v in by.items() if k[1] == "harvest"]
+    need(len(units) == len(set(units)), f"two requests both took the same unit of the shared tree: {sorted(units)}")
+    for p, name in names.items():
+        mine = d.get(p, {"wood": 0, "axe": 0}); wel = sorted((e for e in ev if e["t"] == "welcome" and e["who"] == name), key=lambda e: e["epoch"])
+        need(sum(k[0] == name and k[1] == "harvest" for k in by) <= mine["wood"] // 2, f"{name}: more harvests confirmed than wood on disk")
+        need(len({e["epoch"] for e in wel}) == len(wel), f"{name}: a request-id epoch was issued twice")
+        for f, up in (("wood", 1), ("axe", 1), ("left", -1)):
+            s = [e[f] * up for e in wel]; need(s == sorted(s), f"{name}: {f} went backwards between welcomes: {s}")
+        need(not wel or wel[-1]["wood"] <= mine["wood"], f"{name}: the last welcome showed more wood than the file has")
     need(all(c == 0 for c in codes), f"server exit codes {codes}")
     need("SCRIPT ERROR" not in slog and bot_err == 0, "script errors")
     need(not os.path.exists(world + "/world.lock") and not os.path.exists(world + ".stop"), "lock or stop request left behind")
-    n = lambda f: sum(1 for e in res if f(e))
-    st = {"owners": len({e["bot"] for e in wel}), "sessions": len(wel), "guests": sum(e["t"] == "guest" for e in ev), "results": len(res),
-          "replays": n(lambda e: e["replayed"]), "wood": d["wood"], "axe": d["axe"], "kills": kills, "stops": stops, "same_fresh": len(fresh),
-          "reasons": sorted({e["reason"] for e in res if e["reason"]}), "lost": relay.lost if relay else 0, "dup": relay.dup if relay else 0}
-    check(not problems, f"round {i} seed={seed} net={'bad' if bad_net else 'ok'}: wood={d['wood']} left={d['left']} axe={d['axe']} sessions={st['sessions']} owners={st['owners']} "
-          f"guests={st['guests']} results={st['results']} replays={st['replays']} kill-9={kills} restarts={stops}" + ("" if not problems else "\n       " + "\n       ".join(problems)))
+    st = {"wood": total, "axes": sum(p["axe"] for p in d.values()), "sharers": sum(p["wood"] > 0 for p in d.values()), "replays": sum(e["replayed"] for e in res),
+          "kills": kills, "stops": stops, "worlds": sum(e["t"] == "world" for e in ev), "thief": sum(e["t"] == "welcome" and e["bot"] == "bot4" for e in ev),
+          "reasons": sorted({e["reason"] for e in ev if e.get("reason")}), "lost": relay.lost if relay else 0, "dup": relay.dup if relay else 0}
+    packs = "/".join(str(d.get(p, {"wood": 0})["wood"]) for p in names)
+    check(not problems, f"round {i} seed={seed} net={'bad' if bad_net else 'ok'}: packs={packs} left={left} axes={st['axes']} sessions={sum(e['t'] == 'welcome' for e in ev)} "
+          f"results={len(res)} replays={st['replays']} kill-9={kills} restarts={stops}" + ("" if not problems else "\n       " + "\n       ".join(problems)))
     return st
 
 tmp = tempfile.mkdtemp(); all_ = []
@@ -135,10 +140,10 @@ for i in range(ROUNDS):
     if s: all_.append(s)
 # the rounds must really have exercised something, or a green run means nothing
 tot = lambda k: sum(s[k] for s in all_); reasons = set().union(*(s["reasons"] for s in all_)) if all_ else set()
-check(len(all_) == ROUNDS and tot("wood") >= 2 * ROUNDS and tot("axe") >= ROUNDS * 0.7, f"coverage: {tot('wood')} wood and {tot('axe')} axes over {ROUNDS} rounds")
-check(sum(s["owners"] > 1 for s in all_) >= ROUNDS * 0.7 and tot("guests") > ROUNDS, f"coverage: the session changed hands in {sum(s['owners'] > 1 for s in all_)}/{ROUNDS} rounds, {tot('guests')} guest visits")
-check(tot("replays") > 0 and tot("kills") > 0 and tot("stops") > 0, f"coverage: {tot('replays')} replays, {tot('kills')} kill -9, {tot('stops')} graceful restarts")
-check({"WrongSession", "AlreadyClaimed", "TooFar", "Cooldown", "Depleted", "BadRequestId", "NotAvailable"} <= reasons, f"coverage: refusals seen {sorted(reasons)}")
+check(len(all_) == ROUNDS and tot("wood") >= 4 * ROUNDS and tot("axes") >= 3 * ROUNDS, f"coverage: {tot('wood')} wood and {tot('axes')} axes over {ROUNDS} rounds")
+check(sum(s["sharers"] > 1 for s in all_) >= ROUNDS * 0.6, f"coverage: two or more players shared one tree in {sum(s['sharers'] > 1 for s in all_)}/{ROUNDS} rounds; {tot('worlds')} shared-tree updates seen")
+check(tot("worlds") > 0 and tot("thief") > 0 and tot("replays") > 0 and tot("kills") > 0 and tot("stops") > 0, f"coverage: {tot('replays')} replays, {tot('kills')} kill -9, {tot('stops')} graceful restarts, stolen key used {tot('thief')} times")
+check({"AlreadyConnected", "AlreadyClaimed", "TooFar", "Cooldown", "Depleted", "BadRequestId", "NotAvailable"} <= reasons, f"coverage: refusals seen {sorted(reasons)}")
 if ROUNDS > 1: check(tot("lost") > 20, f"coverage: the simulated bad network lost {tot('lost')} and duplicated {tot('dup')} packets")
 if failed: print("  logs kept in", tmp)
 else: shutil.rmtree(tmp, ignore_errors=True)

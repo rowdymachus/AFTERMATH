@@ -81,6 +81,11 @@ func on_message(m: Dictionary) -> void:
 			motion.correct(m.get("n"), m.get("ok") == true, str(m.get("reason", "")), _vec(m.get("pos"), null))
 		"result":
 			_on_result(m)
+		"world":                      # another player changed something we share
+			if typeof(m.get("nodes")) == TYPE_DICTIONARY:
+				for id in m["nodes"]:
+					if nodes.has(id) and typeof(m["nodes"][id]) in [TYPE_INT, TYPE_FLOAT]:
+						nodes[id] = int(m["nodes"][id])
 
 
 func _on_result(m: Dictionary) -> void:

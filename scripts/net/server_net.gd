@@ -58,7 +58,7 @@ func _process(_delta: float) -> void:
 			ENetConnection.EVENT_CONNECT:
 				# loopback: notice a vanished client within seconds, not ENet's default ~30 s
 				peer.set_timeout(PEER_TIMEOUT_MS / 2, PEER_TIMEOUT_MS, PEER_TIMEOUT_MS * 2)   # limit < min < max
-				_peers[peer] = {"guard": Protocol.PeerGuard.new(), "since": now, "name": "", "id": _next_id}
+				_peers[peer] = {"guard": Protocol.PeerGuard.new(), "since": now, "name": "", "player": "", "id": _next_id}
 				print("[net] peer %d connected" % _next_id)
 				_next_id += 1
 			ENetConnection.EVENT_DISCONNECT:
@@ -94,13 +94,14 @@ func _receive(peer: ENetPacketPeer, bytes: PackedByteArray, now: float) -> void:
 			var msg: Dictionary = d["msg"]
 			match msg["type"]:
 				"hello":
-					var g := server.greet(msg["name"], _names_in_use())
+					var g := server.greet(msg["name"], msg["key"], _names_in_use())
 					if not g["ok"]:
 						_drop(peer, g["reason"])
 						return
 					p["name"] = msg["name"]
+					p["player"] = g["player"]
 					_send(peer, {"type": "welcome", "name": msg["name"], "peer": p["id"], "server_pid": OS.get_process_id(),
-						"you": server.snapshot_for(msg["name"]), "epoch": g.get("epoch", 0)})
+						"you": server.snapshot_for(g["player"]), "epoch": g["epoch"]})
 					print("[net] peer %d welcomed" % p["id"])
 				"bye":
 					_drop(peer, "Bye")
@@ -109,7 +110,7 @@ func _receive(peer: ENetPacketPeer, bytes: PackedByteArray, now: float) -> void:
 					# approval 2026-12-20); ServerMain.network_gate decides, the session
 					# validates. The result is cached by seq, so a resent seq is replayed
 					# from the cache and never executed twice.
-					var res: Dictionary = server.network_request(p["name"], msg["intent"])
+					var res: Dictionary = server.network_request(p["player"], msg["intent"])
 					var out := {"seq": msg["seq"], "ok": res["ok"], "reason": res["reason"]}
 					for k in ["item_id", "quantity", "remaining", "replayed"]:
 						if res.has(k):
@@ -118,10 +119,12 @@ func _receive(peer: ENetPacketPeer, bytes: PackedByteArray, now: float) -> void:
 					var r := out.duplicate()
 					r["type"] = "result"
 					_send(peer, r)
+					if res["ok"] and res.has("remaining") and not res.get("replayed", false):
+						_tell_others(peer, {"type": "world", "nodes": server.world_nodes()})
 				"move":
 					# an INPUT (direction + duration); the server integrates and answers with
 					# the authoritative position. Not seq-cached: n ordering is in ServerMotion.
-					var mv: Dictionary = server.network_move(p["name"], msg)
+					var mv: Dictionary = server.network_move(p["player"], msg)
 					var pos: Vector3 = mv["pos"]
 					_send(peer, {"type": "correct", "n": msg["n"], "ok": mv["ok"], "reason": mv["reason"],
 						"pos": [snappedf(pos.x, 0.001), snappedf(pos.y, 0.001), snappedf(pos.z, 0.001)]})
@@ -133,6 +136,13 @@ func _names_in_use() -> Array:
 		if _peers[peer]["name"] != "":
 			out.append(_peers[peer]["name"])
 	return out
+
+
+## A shared change (units left on a tree) goes to every other welcomed player.
+func _tell_others(except: ENetPacketPeer, msg: Dictionary) -> void:
+	for peer in _peers:
+		if peer != except and _peers[peer]["name"] != "":
+			_send(peer, msg)
 
 
 func _send(peer: ENetPacketPeer, msg: Dictionary) -> void:
@@ -164,7 +174,7 @@ func _closed(peer: ENetPacketPeer, why: String) -> void:
 		summary = " refused: " + ", ".join(parts)
 	print("[net] peer %d closed (%s)%s" % [p["id"], why, summary])
 	_peers.erase(peer)
-	server.peer_left(p["name"])
+	server.peer_left(p["player"])
 
 
 func peer_count() -> int:

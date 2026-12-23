@@ -35,10 +35,19 @@ extends Node
 var world_dir := ""
 var store: SplitSaveStore
 var session: GameSession
-var _motion := {}            ## ServerMotion state: the server-held player position
-## The one player session this world has; bound to the first welcomed name, freed when
-## that peer leaves. Other welcomed peers may connect but their intents are refused.
-var _session_owner := ""
+## Several players share this world (G3.1, owner approval 2026-12-23, DEV + loopback).
+## `session` stays the "local" profile: it holds the world's fixtures and the old
+## single-player pack until the first keyed player adopts that pack (see _adopt_local).
+## _world is the ONLY copy of the shared state (structures, resources); a player's session
+## borrows it for one request at a time (_with_world). Requests run one by one on the main
+## thread, so two players can never both take the same unit.
+const MAX_PROFILES := 32       ## player files per world; a new key beyond that is refused
+var _world := {}               ## the world document (role "world")
+var _players := {}             ## player id -> {"name", "session", "motion", "online", "log"}
+var _unreadable := {}          ## ids whose file is damaged: checked once per server run, because
+                               ## every check copies the damaged file aside
+var _start_pos := HeartlandLayout.SPAWN
+var _give_tool := ""           ## DEV/test fixture: new profiles start with this tool
 ## Network movement: inputs only, server-integrated (ServerMotion, approval 2026-12-20).
 ## Network intents allowed so far (owner approval 2026-12-20: harvest only).
 ## harvest (2026-12-20 approval 1), take_tool = the starter axe only (2026-12-20 approval 2)
@@ -198,32 +207,21 @@ func _ready() -> void:
 			store.release_lock()
 			_exit(3, "first save failed: %s" % first["reason"])
 			return
-	# The server's own world: the shared slice layout (never taken from a client).
-	for id in HeartlandLayout.NODES:
-		session.register_node(id, HeartlandLayout.NODES[id]["type"], HeartlandLayout.NODES[id]["position"])
-	for gid in HeartlandLayout.GIVERS:
-		session.register_giver(gid, HeartlandLayout.GIVERS[gid])
-	session.register_spawn(HeartlandLayout.SPAWN)
-	# Server-held player position: clients send inputs, ServerMotion moves it.
-	var start_pos := HeartlandLayout.SPAWN
-	if a["test_player_pos"] != "": # DEV/test fixture only: a server-side position
+	_world = SplitSaveStore.split(session.save, "local")["world"]
+	_register_world(session)
+	if a["test_player_pos"] != "": # DEV/test fixture only: where players start
 		var parts: PackedStringArray = a["test_player_pos"].split(",")
 		if parts.size() != 3:
 			store.release_lock()
 			_exit(4, "--test-player-pos must be x,y,z")
 			return
-		start_pos = Vector3(parts[0].to_float(), parts[1].to_float(), parts[2].to_float())
-	_motion = ServerMotion.new_state(start_pos, _now())
-	session.player_position_provider = func() -> Vector3: return _motion["pos"]
-	if a["test_give_tool"] != "": # DEV/test fixture only (taking a tool is not a network action yet)
+		_start_pos = Vector3(parts[0].to_float(), parts[1].to_float(), parts[2].to_float())
+	if a["test_give_tool"] != "": # DEV/test fixture only: every NEW player starts with it
 		if not ItemConfig.ITEMS.has(a["test_give_tool"]):
 			store.release_lock()
 			_exit(4, "--test-give-tool: unknown item")
 			return
-		if InventoryRules.count(session.save["inventory"], a["test_give_tool"]) == 0:
-			InventoryRules.add(session.save["inventory"], a["test_give_tool"], 1)
-			GameSession.normalize_claims(session.save)   # a held starter axe is always a recorded claim
-			session.dirty = true
+		_give_tool = a["test_give_tool"]
 	if a["test_add_planks"] > 0: # test-only: a change that only the final save can persist
 		InventoryRules.add(session.save["inventory"], "plank", a["test_add_planks"])
 		session.dirty = true
@@ -294,84 +292,147 @@ func request(intent: Variant) -> Dictionary:
 	return session.handle_intent(intent)
 
 
-## Pure gate for a network intent: "" when it may go to the session, else the reason.
-static func network_gate(intent: Variant, peer_name: String, owner: String, stopping: bool) -> String:
+## The server's own world: the shared slice layout (never taken from a client).
+func _register_world(gs: GameSession) -> void:
+	for id in HeartlandLayout.NODES:
+		gs.register_node(id, HeartlandLayout.NODES[id]["type"], HeartlandLayout.NODES[id]["position"])
+	for gid in HeartlandLayout.GIVERS:
+		gs.register_giver(gid, HeartlandLayout.GIVERS[gid])
+	gs.register_spawn(HeartlandLayout.SPAWN)
+
+
+## Pure gate for a network intent: "" when it may go to the player's session.
+static func network_gate(intent: Variant, joined: bool, stopping: bool) -> String:
 	if stopping:
 		return "ShuttingDown"
 	if typeof(intent) != TYPE_DICTIONARY or typeof(intent.get("kind")) != TYPE_STRING:
 		return "BadIntent"
 	if not intent["kind"] in NETWORK_INTENTS:
 		return "NotAvailable"
-	if owner == "" or peer_name != owner:
+	if not joined:
 		return "WrongSession"
 	return ""
 
 
-## A network intent from a welcomed peer (ServerNet). The server decides everything;
+func _joined(id: String) -> bool:
+	return _players.has(id) and _players[id]["online"]
+
+
+## Lends the shared world state to one player's session while `work` runs, then takes the
+## (possibly replaced) state back.
+func _with_world(gs: GameSession, work: Callable) -> Variant:
+	for f in ["structures", "resources"]:
+		gs.save[f] = _world[f]
+	var out: Variant = work.call()
+	for f in ["structures", "resources"]:
+		_world[f] = gs.save[f]
+	return out
+
+
+func _player_doc(id: String) -> Dictionary:
+	var doc: Dictionary = SplitSaveStore.split(_players[id]["session"].save, id)["player"]
+	doc["repair_log"] = _players[id]["log"]
+	return doc
+
+
+## Saves the world and EVERY player with unsaved changes in one commit. If an earlier save
+## failed, that player's half is still here and goes out with the next one.
+func _save_changes() -> Dictionary:
+	var docs := {}
+	for id in _players:
+		if _players[id]["session"].dirty:
+			docs[id] = _player_doc(id)
+	if session.dirty:
+		docs["local"] = SplitSaveStore.split(session.save, "local")["player"]
+	var r := store.save_docs(_world, docs)
+	if r["ok"]:
+		for id in _players:
+			_players[id]["session"].dirty = false
+		session.dirty = false
+	return r
+
+
+func _unsaved() -> bool:
+	return session.dirty or _players.values().any(func(p: Dictionary) -> bool: return p["session"].dirty)
+
+
+## A network intent from a joined player (ServerNet). The server decides everything;
 ## a successful change is saved before the reply goes out.
-func network_request(peer_name: String, intent: Variant) -> Dictionary:
-	var why := network_gate(intent, peer_name, _session_owner, _stopping or session == null)
+func network_request(id: String, intent: Variant) -> Dictionary:
+	var why := network_gate(intent, _joined(id), _stopping or session == null)
 	if why != "":
 		return {"ok": false, "reason": why}
-	# Every network intent carries a request id "<epoch>:<n>" (RequestLedger): the
-	# epoch was issued to this owner in a welcome, n is the client's; a retry reuses it.
+	var who: String = _players[id]["name"]
+	var gs: GameSession = _players[id]["session"]
+	# Every network intent carries a request id "<epoch>:<n>" (RequestLedger, one ledger per
+	# player): the epoch was issued to this player in a welcome; a retry reuses the id.
 	var rid: Variant = intent.get("rid")
-	var known := RequestLedger.check(session.save, rid)
+	var known := RequestLedger.check(gs.save, rid)
 	match known["state"]:
 		"bad":
 			return {"ok": false, "reason": "BadRequestId"}
 		"expired":
-			print("[server] %s by %s: request id outside the retention horizon; refused, not executed" % [intent["kind"], peer_name])
+			print("[server] %s by %s: request id outside the retention horizon; refused, not executed" % [intent["kind"], who])
 			return {"ok": false, "reason": "RequestExpired"}
 		"replay":
 			var done: Dictionary = known["result"]
 			done["replayed"] = true
-			print("[server] %s by %s: request already applied, answered from the record (not executed)" % [intent["kind"], peer_name])
+			print("[server] %s by %s: request already applied, answered from the record (not executed)" % [intent["kind"], who])
 			return done
-	var r := request(intent)   # the single trusted entry (refuses ShuttingDown itself too)
-	if r["ok"] and session.dirty:
+	var r: Dictionary = _with_world(gs, func() -> Dictionary: return gs.handle_intent(intent))
+	if r["ok"] and gs.dirty:
 		# the record goes into the SAME save as the change: both persist or neither does
-		RequestLedger.record(session.save, rid, r, int(Time.get_unix_time_from_system()))
-		var saved := store.save(session.save)
+		RequestLedger.record(gs.save, rid, r, int(Time.get_unix_time_from_system()))
+		var saved := _save_changes()
 		r["saved"] = saved["ok"]
 		if not saved["ok"]:
-			print("[server] save after %s failed: %s (kept in memory, final save retries)" % [intent["kind"], saved["reason"]])
-	print("[server] %s by %s: ok=%s %s remaining=%s wood=%d axe=%d" % [intent["kind"], peer_name, r["ok"], r["reason"],
-		str(r.get("remaining", "-")), InventoryRules.count(session.save["inventory"], "wood"),
-		InventoryRules.count(session.save["inventory"], ResourceConfig.STARTER_TOOL)])
+			print("[server] save after %s failed: %s (kept in memory, the next save retries)" % [intent["kind"], saved["reason"]])
+	print("[server] %s by %s: ok=%s %s remaining=%s wood=%d axe=%d" % [intent["kind"], who, r["ok"], r["reason"],
+		str(r.get("remaining", "-")), InventoryRules.count(gs.save["inventory"], "wood"),
+		InventoryRules.count(gs.save["inventory"], ResourceConfig.STARTER_TOOL)])
 	return r
 
 
-## What a (re)connecting player is told about their own state, so a client that lost a
-## reply can see what actually happened.
-func snapshot_for(peer_name: String) -> Dictionary:
-	if session == null or peer_name != _session_owner:
+## Units left on every shared node, for all clients.
+func world_nodes() -> Dictionary:
+	return _with_world(session, func() -> Dictionary:
+		var nodes := {}
+		for id in HeartlandLayout.NODES:
+			nodes[id] = session.node_remaining(id)
+		return nodes)
+
+
+## What a (re)connecting player is told about their OWN state (nothing about others), so a
+## client that lost a reply can see what actually happened.
+func snapshot_for(id: String) -> Dictionary:
+	if session == null or not _joined(id):
 		return {}
-	var nodes := {}
-	for id in HeartlandLayout.NODES:
-		nodes[id] = session.node_remaining(id)
-	return {"wood": InventoryRules.count(session.save["inventory"], "wood"), "nodes": nodes,
-		"axe": InventoryRules.count(session.save["inventory"], ResourceConfig.STARTER_TOOL),
-		"pos": [snappedf(_motion["pos"].x, 0.001), snappedf(_motion["pos"].y, 0.001), snappedf(_motion["pos"].z, 0.001)]}   # rounded like every "correct"
+	var inv: Array = _players[id]["session"].save["inventory"]
+	var at: Vector3 = _players[id]["motion"]["pos"]
+	return {"wood": InventoryRules.count(inv, "wood"), "nodes": world_nodes(),
+		"axe": InventoryRules.count(inv, ResourceConfig.STARTER_TOOL),
+		"pos": [snappedf(at.x, 0.001), snappedf(at.y, 0.001), snappedf(at.z, 0.001)]}   # rounded like every "correct"
 
 
 func _now() -> float:
 	return Time.get_ticks_msec() / 1000.0
 
 
-## A movement INPUT from a welcomed peer (owner approval 2026-12-20). Only the session
-## owner moves; the server integrates (ServerMotion) and answers with ITS position.
-func network_move(peer_name: String, msg: Dictionary) -> Dictionary:
+## A movement INPUT from a joined player (owner approval 2026-12-20). It moves only that
+## player; the server integrates (ServerMotion) and answers with ITS position.
+func network_move(id: String, msg: Dictionary) -> Dictionary:
+	if not _joined(id):
+		return {"ok": false, "reason": "WrongSession", "pos": Vector3.ZERO}
+	var motion: Dictionary = _players[id]["motion"]
 	if _stopping or session == null:
-		return {"ok": false, "reason": "ShuttingDown", "pos": _motion.get("pos", Vector3.ZERO)}
-	if _session_owner == "" or peer_name != _session_owner:
-		return {"ok": false, "reason": "WrongSession", "pos": _motion["pos"]}
-	return ServerMotion.step(_motion, msg["n"], msg["dir"], msg["ms"], _now())
+		return {"ok": false, "reason": "ShuttingDown", "pos": motion["pos"]}
+	return ServerMotion.step(motion, msg["n"], msg["dir"], msg["ms"], _now())
 
 
-func peer_left(peer_name: String) -> void:
-	if peer_name != "" and peer_name == _session_owner:
-		_session_owner = ""
+## The player stays in memory (position, and any change a failed save left behind).
+func peer_left(id: String) -> void:
+	if _players.has(id):
+		_players[id]["online"] = false
 
 
 ## Removes the stop request at `path` after the stop, or returns why it was kept.
@@ -420,25 +481,91 @@ static func _stop_request_state(path: String) -> Dictionary:
 	return {"kind": kind, "problem": ""}
 
 
-## A network hello asks to join. Refused once shutdown has begun (same gate as request()).
-func greet(player_name: String, in_use: Array) -> Dictionary:
+## A network hello asks to join. The KEY decides who the player is (dev identity, not
+## security); the name is only a label. Refused once shutdown has begun.
+func greet(player_name: String, key: String, names_in_use: Array) -> Dictionary:
 	if _stopping or session == null:
 		return {"ok": false, "reason": "ShuttingDown"}
-	if player_name in in_use:
+	var id := SplitSaveStore.id_from_key(key)
+	if _joined(id):
+		return {"ok": false, "reason": "AlreadyConnected"}
+	if player_name in names_in_use:
 		return {"ok": false, "reason": "NameInUse"}
-	if _session_owner == "":
-		_session_owner = player_name
-	var out := {"ok": true, "reason": "", "owner": player_name == _session_owner}
-	if out["owner"]:
-		ServerMotion.reconnect(_motion, _now())
-		# a fresh request-id epoch, saved BEFORE the client can use it
-		var e := RequestLedger.issue_epoch(session.save)
-		var saved := store.save(session.save)
-		if not saved["ok"]:
-			RequestLedger.issue_epoch(session.save)   # burn one more number; never reuse
-			return {"ok": false, "reason": "SaveFailed"}
-		out["epoch"] = e
-	return out
+	if not _players.has(id):
+		var why := _open_player(id)
+		if why != "":
+			return {"ok": false, "reason": why}
+	var p: Dictionary = _players[id]
+	# a fresh request-id epoch, saved BEFORE the client can use it
+	var e := RequestLedger.issue_epoch(p["session"].save)
+	p["session"].dirty = true
+	var saved := _save_changes()
+	if not saved["ok"]:
+		print("[server] could not save a joining player: ", saved["reason"])
+		return {"ok": false, "reason": "SaveFailed"}   # this epoch is burnt, never reused
+	p["name"] = player_name
+	p["online"] = true
+	ServerMotion.reconnect(p["motion"], _now())
+	return {"ok": true, "reason": "", "player": id, "epoch": e}
+
+
+## Loads or creates a player's profile. "" or a refusal reason (nothing is written here).
+func _open_player(id: String) -> String:
+	if _unreadable.has(id):
+		return "ProfileUnreadable"
+	var got := store.load_player(id, int(Time.get_unix_time_from_system()))
+	for n in got["notes"]:
+		print("[server] player %s: %s" % [id.left(9), n])
+	if not got["ok"]:
+		print("[server] player %s refused: profile not usable (%s); nothing was changed" % [id.left(9), got["reason"]])
+		if FileAccess.file_exists(world_dir.path_join(SplitSaveStore.JOURNAL)):
+			return "SaveFailed"              # an unfinished save, not this file: may work later
+		_unreadable[id] = true
+		return "ProfileUnreadable"
+	var doc: Dictionary = got["doc"]
+	var fresh: bool = got["source"] == "new"
+	if fresh:
+		var known := {}
+		for k in store.player_ids() + _players.keys():
+			known[k] = true
+		if known.size() >= MAX_PROFILES:
+			return "WorldFull"
+		if _local_is_unclaimed():
+			doc = _adopt_local(id)
+	var gs := GameSession.new(SplitSaveStore.join(_world, doc))
+	if gs.claims_note != "":
+		print("[server] player %s: %s" % [id.left(9), gs.claims_note])
+	var note := RequestLedger.sanitize(gs.save)
+	if note != "":
+		print("[server] player %s: %s" % [id.left(9), note])
+	if fresh and _give_tool != "" and InventoryRules.count(gs.save["inventory"], _give_tool) == 0:
+		InventoryRules.add(gs.save["inventory"], _give_tool, 1)
+		GameSession.normalize_claims(gs.save)   # a held starter axe is always a recorded claim
+	_register_world(gs)
+	var p := {"name": "", "session": gs, "motion": ServerMotion.new_state(_start_pos, _now()), "online": false, "log": doc["repair_log"]}
+	gs.player_position_provider = func() -> Vector3: return p["motion"]["pos"]
+	_players[id] = p
+	return ""
+
+
+## The old single-player pack (player_local.json) belongs to exactly one keyed player: the
+## first new one to join. The world file records who, in the same commit as the new
+## profile, so it can be handed out only once. player_local.json is never changed or
+## deleted; it stays as the backup of that moment.
+const LEGACY_FIELD := "local_profile_adopted_by"
+
+
+func _local_is_unclaimed() -> bool:
+	if _world.has(LEGACY_FIELD):
+		return false
+	var d: Dictionary = session.save
+	return not d["inventory"].is_empty() or not d[GameSession.CLAIMS].is_empty() or int(d[RequestLedger.FIELD]["next_epoch"]) > 1
+
+
+func _adopt_local(id: String) -> Dictionary:
+	_world[LEGACY_FIELD] = id
+	print("[server] player %s takes over the single-player pack (player_local.json stays as a backup)" % id.left(9))
+	return SplitSaveStore.split(session.save, id)["player"]
 
 
 ## Orderly stop: refuse new work, tell connected peers (drain), then save if anything
@@ -460,8 +587,8 @@ func _finish_shutdown() -> void:
 	if net != null:
 		net.close()
 	var problems: Array[String] = []
-	if session != null and session.dirty:
-		var r := store.save(session.save)
+	if session != null and _unsaved():
+		var r := _save_changes()
 		print("[server] final save ok=%s %s" % [r["ok"], r.get("reason", "")])
 		if not r["ok"]:
 			problems.append("final save failed: %s" % r.get("reason", ""))

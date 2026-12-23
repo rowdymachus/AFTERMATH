@@ -1,0 +1,16 @@
+  PASS server reports the native helper as its stop control
+  PASS baseline: request consumed by the helper, exit 0
+  PASS parent swapped mid-consume: the victim's entry is untouched
+  PASS the helper removed the request in the pinned original folder
+  PASS and reported it: exit 7 (ParentChanged)
+  PASS request swapped for a symlink: victim directory and its data intact (exit 0)
+  PASS swapped for a non-empty directory: content kept, exit 7 (NotEmpty)
+  PASS client: parent swapped mid-request: nothing created at the link target
+  PASS client: created in the pinned original folder and reported ParentChanged
+  PASS default, helper missing: server exit 6 before touching the world
+  PASS default, helper missing: client refuses, nothing created
+  PASS server with its own end starts and reports stop control UNAVAILABLE
+  PASS a stop entry is refused, left in place, and did not stop it early (4021 ms)
+  PASS explicit fallback: used and labelled NOT race-free
+  PASS the removed 'auto' mode is treated as native-required (exit 6)
+STOP RACE NATIVE: PASS

@@ -397,13 +397,34 @@ If the save cannot be loaded the game does not start and writes nothing.
   from the TEST build `stopctl_testhooks`, which build.sh proves is absent from
   `stopctl`). tests/stop_race.sh is pinned to `fallback` and documents that path.
 
-## Multi-client validation, part 1 (G3.1, 2026-12-23)
+## Several players in one world (G3.1, owner approval 2026-12-23, DEV, loopback)
 
-`tests/net_multi.py` + `tests/net_bot_cli.gd`: seeded bots contend for the single player
-session, with crashes, restarts and a simulated bad network; invariants are checked against
-the saved files, the server log and every client's answers. The server still has ONE player
-session per world: the next newcomer after the owner leaves gets the same pack and position.
-Real per-player play needs an identity and per-player state decision by the owner.
+- **Who:** the `key` in hello decides the player, the name is only a label. The client keeps
+  one random key in `user://dev_identity.key` (`DevIdentity`). NOT security: whoever has the
+  file is that player. No accounts. A damaged key file is reported and never replaced.
+- **Files:** `player_k<hash of the key>.json` per player (pack, axe claim, request ledger);
+  the key itself is never stored in the world or logged. `world.json` holds everything
+  shared. At most 32 profiles per world (`WorldFull`).
+- **One truth for shared state:** ServerMain owns the only world document; a player's
+  GameSession borrows structures/resources for one request (`_with_world`). Requests run one
+  at a time, so the last unit of a tree goes to exactly one player.
+- **One commit per change:** `save_docs` journals world.json plus every player with unsaved
+  changes. A crash can never separate a tree from its wood; a player whose save failed goes
+  out with the next save.
+- **Joining:** same key twice -> `AlreadyConnected`; name taken -> `NameInUse`; damaged
+  profile -> `ProfileUnreadable` (checked once per server run, never replaced); player files
+  without world.json -> the world does not open.
+- **Old single-player pack:** `player_local.json` is handed to the FIRST new player who
+  joins, once (`local_profile_adopted_by` in world.json, same commit). The old file is never
+  changed or deleted. An older build still reads that old file, so going back shows the old
+  state, not newer progress.
+- **What others see:** after a harvest the other players get `world {nodes}` (units left).
+  Players do not see each other and do not block each other. Positions are per player and
+  not saved.
+- **Evidence:** unit P01-P09; `tests/net_multi.py` (4 players + a stolen key, kill -9,
+  restarts, simulated packet loss); `tests/upgrade.sh` (real b040acf build -> this build).
+- **Not done:** a second visible client joining from the game window, players on screen,
+  crafting/building over the network, LAN, real accounts.
 
 ## The playable networked scene (2026-12-22, DEV, loopback)
 

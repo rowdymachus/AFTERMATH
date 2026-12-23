@@ -18,6 +18,7 @@ const CONNECT_TIMEOUT := 5.0
 
 var net: ClientNet
 var _name := "player"
+var _key := ""
 var _quit_after_welcome := false
 var _welcomed := false
 var _started := 0.0
@@ -60,6 +61,12 @@ func _ready() -> void:
 		if "--quit" in args:
 			get_tree().quit(0)
 		return
+	var me := DevIdentity.load_or_create()
+	if not me["ok"]:
+		print("[client] exit 9: ", me["reason"])
+		get_tree().quit(9)
+		return
+	_key = me["key"]
 	net = ClientNet.new()
 	var err := net.connect_to(address, port)
 	if err != "":
@@ -84,8 +91,7 @@ func _process(delta: float) -> void:
 	for ev in net.poll():
 		match ev["kind"]:
 			"connected":
-				var key := Crypto.new().generate_random_bytes(16).hex_encode()  # 32 hex chars
-				net.send({"type": "hello", "name": _name, "key": key})
+				net.send({"type": "hello", "name": _name, "key": _key})
 			"message":
 				var m: Dictionary = ev["msg"]
 				if m["type"] == "welcome":

@@ -1,0 +1,10 @@
+  PASS old build: took the axe, chopped twice (4 wood), saved
+  PASS new build: same pack on the first start (1 axe, 4 wood)
+  PASS the axe claim came along: no second axe
+  PASS player_local.json byte-identical (backup)
+  PASS one player file, one identity key
+  PASS next start: still there, still the same player
+  PASS someone with another key starts with an empty pack
+  PASS damaged key file: reported, exit 9, not replaced, no server started
+  PASS key restored: the pack is back
+UPGRADE: PASS

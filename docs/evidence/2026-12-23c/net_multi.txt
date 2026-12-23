@@ -1,0 +1,26 @@
+  PASS round 0 seed=200 net=ok: packs=2/2/2/2 left=0 axes=4 sessions=20 results=176 replays=5 kill-9=1 restarts=1
+  PASS round 1 seed=201 net=bad: packs=4/2/2/0 left=0 axes=4 sessions=21 results=139 replays=10 kill-9=1 restarts=1
+  PASS round 2 seed=202 net=ok: packs=4/2/2/0 left=0 axes=4 sessions=22 results=194 replays=3 kill-9=1 restarts=1
+  PASS round 3 seed=203 net=bad: packs=2/2/2/2 left=0 axes=4 sessions=23 results=132 replays=9 kill-9=1 restarts=1
+  PASS round 4 seed=204 net=ok: packs=2/4/0/2 left=0 axes=4 sessions=23 results=183 replays=6 kill-9=2 restarts=0
+  PASS round 5 seed=205 net=bad: packs=2/4/0/2 left=0 axes=4 sessions=25 results=139 replays=5 kill-9=1 restarts=1
+  PASS round 6 seed=206 net=ok: packs=2/2/2/2 left=0 axes=4 sessions=23 results=162 replays=7 kill-9=2 restarts=0
+  PASS round 7 seed=207 net=bad: packs=2/2/2/2 left=0 axes=4 sessions=19 results=108 replays=5 kill-9=0 restarts=2
+  PASS round 8 seed=208 net=ok: packs=2/2/0/4 left=0 axes=4 sessions=21 results=181 replays=4 kill-9=0 restarts=2
+  PASS round 9 seed=209 net=bad: packs=6/0/0/2 left=0 axes=4 sessions=23 results=156 replays=11 kill-9=1 restarts=1
+  PASS round 10 seed=210 net=ok: packs=2/2/2/2 left=0 axes=4 sessions=24 results=181 replays=3 kill-9=0 restarts=2
+  PASS round 11 seed=211 net=bad: packs=2/4/2/0 left=0 axes=4 sessions=17 results=129 replays=4 kill-9=1 restarts=1
+  PASS round 12 seed=212 net=ok: packs=4/0/4/0 left=0 axes=4 sessions=28 results=173 replays=8 kill-9=1 restarts=1
+  PASS round 13 seed=213 net=bad: packs=4/2/0/2 left=0 axes=4 sessions=25 results=147 replays=2 kill-9=1 restarts=1
+  PASS round 14 seed=214 net=ok: packs=2/2/2/2 left=0 axes=4 sessions=27 results=174 replays=10 kill-9=0 restarts=2
+  PASS round 15 seed=215 net=bad: packs=2/2/2/2 left=0 axes=4 sessions=20 results=143 replays=9 kill-9=1 restarts=1
+  PASS round 16 seed=216 net=ok: packs=2/2/2/2 left=0 axes=4 sessions=23 results=180 replays=4 kill-9=2 restarts=0
+  PASS round 17 seed=217 net=bad: packs=2/4/0/2 left=0 axes=4 sessions=16 results=133 replays=3 kill-9=1 restarts=1
+  PASS round 18 seed=218 net=ok: packs=2/4/2/0 left=0 axes=4 sessions=25 results=186 replays=4 kill-9=1 restarts=1
+  PASS round 19 seed=219 net=bad: packs=4/2/0/2 left=0 axes=4 sessions=21 results=121 replays=5 kill-9=1 restarts=1
+  PASS coverage: 160 wood and 80 axes over 20 rounds
+  PASS coverage: two or more players shared one tree in 20/20 rounds; 210 shared-tree updates seen
+  PASS coverage: 117 replays, 19 kill -9, 21 graceful restarts, stolen key used 60 times
+  PASS coverage: refusals seen ['AlreadyClaimed', 'AlreadyConnected', 'BadRequestId', 'Cooldown', 'Depleted', 'NotAvailable', 'ShuttingDown', 'TooFar']
+  PASS coverage: the simulated bad network lost 1171 and duplicated 672 packets
+NET MULTI: PASS

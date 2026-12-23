@@ -20,7 +20,7 @@ line() { grep "^\[drive\] $2 " "$1"; }
 val() { line "$1" "$2" | grep -o " $3=[^ ]*" | head -1 | cut -d= -f2; }
 spid() { grep -o "started server pid [0-9]*" "$1" | tail -1 | awk '{print $4}'; }
 calc() { python3 -c "import sys; sys.exit(0 if ($1) else 1)"; }
-disk() { python3 -c "import json; d=json.load(open('$W/player_local.json')); print(sum(s['quantity'] for s in d['inventory'] if s['item_id']=='$1'))"; }
+disk() { python3 -c "import json; d=json.load(open('$(ls $W/player_k*.json | head -1)')); print(sum(s['quantity'] for s in d['inventory'] if s['item_id']=='$1'))"; }
 x() { echo "${1%,*}"; }; z() { echo "${1#*,}"; }
 gone() { for i in $(seq 1 200); do kill -0 "$1" 2>/dev/null || return 0; sleep 0.1; done; return 1; }
 
@@ -60,9 +60,9 @@ waitfor "$L" "\[drive\] a "; S=$(spid "$L"); kill -STOP $S; waitfor "$L" "local 
 
 # 6. the server dies mid-walk: reported, exit 9, no fallback, no restart, nothing written
 L="$T/6"; play --test-drive "hold:0,1,0.5;print:a;hold:0,1,20" > "$L" & CL=$!
-waitfor "$L" "\[drive\] a "; S=$(spid "$L"); h=$(cat "$W/world.json" "$W/player_local.json" | sha256sum); kill -9 $S; wait $CL; c=$?
+waitfor "$L" "\[drive\] a "; S=$(spid "$L"); h=$(cat "$W/world.json" "$W"/player_k*.json | sha256sum); kill -9 $S; wait $CL; c=$?
 [ $c -eq 9 ] && grep -q "no local fallback" "$L" && [ "$(grep -c 'started server pid' "$L")" = 1 ] && ok "server killed mid-walk: reported, client exit 9, not restarted, no fallback" || bad "kill: $c $(tail -3 "$L")"
-[ "$h" = "$(cat "$W/world.json" "$W/player_local.json" | sha256sum)" ] && ok "the client wrote nothing after the server died" || bad "files changed"
+[ "$h" = "$(cat "$W/world.json" "$W"/player_k*.json | sha256sum)" ] && ok "the client wrote nothing after the server died" || bad "files changed"
 
 # 7. no native helper (the default is fail closed): play works, stop is REFUSED, the
 #    child is left running (never killed) and ends by its own idle stop, saved

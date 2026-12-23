@@ -14,11 +14,12 @@ NEAR="-5,0,0"                     # 1 m from rack_1 at (-6,0,0); spawn (0,0,-2) 
 fail=0
 ok()  { echo "  PASS $1"; }
 bad() { echo "  FAIL $1"; fail=1; }
+pf() { bash "$ROOT/tests/player_file.sh" "$1" "${2:-rowdy}"; }   # that test player's save file
 waitfor() { for i in $(seq 1 150); do grep -q "$2" "$1" && return 0; sleep 0.1; done; return 1; }
 t() { "$GODOT" --headless --path "$ROOT" -s res://tests/net_client_cli.gd -- "$@" 2>&1 | grep "^NETTEST"; }
 expect() { echo "$2" | grep -qE "$3" && ok "$1" || bad "$1: $2"; }
-axes() { python3 -c "import json; d=json.load(open('$1/player_local.json')); print(sum(s['quantity'] for s in d['inventory'] if s['item_id']=='axe_basic'))"; }
-claimed() { python3 -c "import json; d=json.load(open('$1/player_local.json')); print(d.get('claims',{}).get('starter_axe') is True)"; }
+axes() { python3 -c "import json; d=json.load(open('$(pf "$1")')); print(sum(s['quantity'] for s in d['inventory'] if s['item_id']=='axe_basic'))"; }
+claimed() { python3 -c "import json; d=json.load(open('$(pf "$1")')); print(d.get('claims',{}).get('starter_axe') is True)"; }
 start() { # world, port, extra...
   local w="$1" p="$2"; shift 2
   "$GODOT" --headless --path "$ROOT" -- --server --world "$w" --port "$p" "$@" > "$w.log" 2>&1 &
@@ -37,11 +38,13 @@ expect "take again: AlreadyClaimed" "$(t take_tool $P rowdy)" "results=AlreadyCl
 # 3. the first request id sent again from a NEW connection: a replay, not a second axe
 expect "first request id replayed from a new connection: ok, replayed" "$(t take_rid $P rowdy "$E1:1")" "results=ok-?[0-9]*R "
 [ "$(axes "$W")" = "1" ] && ok "still exactly 1 axe" || bad "axes=$(axes "$W")"
-# 4. another peer cannot act for the session owner
+# 4. a second player takes THEIR one axe; the first player's claim is not affected
 t hold $P rowdy > "$DIR/hold.txt" &
 H=$!
 waitfor "$W.log" "peer .* welcomed"; sleep 0.5
-expect "another peer's take: WrongSession" "$(t take_tool $P intruder)" "welcome=1 .*results=WrongSession "
+expect "a second player's own axe: ok" "$(t take_tool $P neighbour)" "welcome=1 .*results=ok"
+expect "but only one: AlreadyClaimed" "$(t take_tool $P neighbour)" "results=AlreadyClaimed "
+[ "$(axes "$W")" = "1" ] && ok "the first player still has exactly 1" || bad "axes=$(axes "$W")"
 stop "$W"; wait $H
 # 5. restart: the claim is durable
 start "$W" $((P+1)) --test-player-pos $NEAR
@@ -63,7 +66,7 @@ stop "$W"
 
 # 8. migration: an older save that HAS the axe but no claim record is treated as claimed
 W="$DIR/w4"; start "$W" $((P+4)) --test-player-pos $NEAR; t take_tool $((P+4)) rowdy > /dev/null; stop "$W"
-python3 - "$W/player_local.json" <<'PY'
+python3 - "$(pf "$W")" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1])); d.pop("claims", None); json.dump(d, open(sys.argv[1], "w"), indent="\t")
 PY
