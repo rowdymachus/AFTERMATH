@@ -22,6 +22,6 @@ func _ready() -> void:
 	var lp := LocalPlay.new()
 	lp.name = "LocalPlay"
 	lp.show_status = true
-	lp.lock_wait = 30.0
+	lp.lock_wait = 45.0
 	lp.status.connect(func(t: String) -> void: _label.text = t)
 	add_child(lp)

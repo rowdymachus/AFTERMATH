@@ -39,6 +39,7 @@ const EXIT_MEANING := {0: "stopped", 2: "world is open in another game", 3: "wor
 
 var _name := "player"
 var _port := 24700
+var _test_child_delay := 0.0   ## test only: a slow server start-up, as seen on Windows
 var _tries_left := TRIES
 var _quit_after_welcome := false
 var _hold := false
@@ -72,6 +73,7 @@ func _ready() -> void:
 		match args[i]:
 			"--name": _name = v; i += 1
 			"--port-base": _port = v.to_int(); i += 1
+			"--test-child-delay": _test_child_delay = v.to_float(); i += 1
 			"--idle-stop-seconds": _idle = bounded_idle(v.to_float()); i += 1
 		i += 1
 	if not "--idle-stop-seconds" in args and not NativeStop.available():
@@ -94,6 +96,8 @@ func _start_child() -> void:
 	var world := ClientStopRequest.world_dir()
 	var child_args := ["--headless", "--path", project, "res://scenes/main.tscn", "--", "--server", "--world", world,
 		"--port", str(_port), "--idle-stop-seconds", str(_idle)]
+	if _test_child_delay > 0.0:
+		child_args.append_array(["--test-startup-delay", str(_test_child_delay)])
 	_pid = OS.create_process(OS.get_executable_path(), child_args)
 	_since_start = 0.0
 	_retry_in = 0.3
@@ -142,6 +146,7 @@ func _tick_connection(delta: float) -> void:
 			print("[launcher] the world is still in use (previous session finishing?); trying again")
 			status.emit("The last session is still saving. Starting in a moment...")
 			_restart_in = 2.0
+			_port += 1        # the previous server may still answer on the old one
 			return
 		var text := "server %s (exit %d: %s); not playing, no local fallback" % [
 			"could not start" if not _welcomed else "stopped", code, EXIT_MEANING.get(code, "unexpected")]
@@ -176,7 +181,11 @@ func _tick_connection(delta: float) -> void:
 						_net.flush()
 						_net.close()
 						_net = null
-						_retry_in = 0.5
+						# Never knock on that port again: every visit resets the other
+						# server's idle stop, and if it is our own previous server we would
+						# wait for it forever (owner's PC, 2026-12-23). Our child cannot
+						# have this port, so it ends by itself; the next one gets a new port.
+						_retry_in = INF
 						return
 					print("[client] %s as %s by the local server (pid %d, port %d)" % ["welcomed back" if _welcomed else "welcomed",
 						str(m.get("name")), _pid, _port])

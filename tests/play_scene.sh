@@ -81,12 +81,14 @@ waitfor "$L" "\[drive\] a "; S=$(spid "$L"); kill -STOP $S; waitfor "$L" "local 
 # 8b. started the way the owner does (scenes/play_local.tscn, F6), no helper as on Windows,
 #     and with NO main scene set in project.godot (seen on the owner's PC). Then reopened at
 #     once: the old server still holds the world, so it waits for it and then starts.
-PRJ="$T/project"; cp -r "$ROOT" "$PRJ"; sed -i '/^run\/main_scene/d' "$PRJ/project.godot"
-scene() { P=$((P+1)); AFTERMATH_STOPCTL="$T/nope" timeout 60 "$GODOT" --headless --path "$PRJ" res://scenes/play_local.tscn -- --port-base $P "$@" 2>&1; }
+P=$((P+1)); PRJ="$T/project"; cp -r "$ROOT" "$PRJ"; sed -i '/^run\/main_scene/d' "$PRJ/project.godot"
+scene() { AFTERMATH_STOPCTL="$T/nope" timeout 60 "$GODOT" --headless --path "$PRJ" res://scenes/play_local.tscn -- --port-base $P "$@" 2>&1; }
 L="$T/8b"; scene --test-drive "hold:0,1,0.5;wait:0.2;print:a;close" > "$L"; c=$?; S=$(spid "$L")
 line "$L" a | grep -q "server=0.00,-4\.[3-7].*online=true" && [ $c -eq 12 ] && ok "F6 scene without helper and without a main scene setting: playable" || bad "F6 scene: $c $(tail -4 "$L")"
-L="$T/8c"; scene --test-drive "print:a;close" > "$L"; c=$?
-grep -q "world is still in use" "$L" && line "$L" a | grep -q "axe=1 wood=2.*online=true" && [ $c -eq 12 ] && ok "reopened at once: waited for the old server, then started with the saved pack" || bad "reopen: $c $(tail -4 "$L")"
+# same port as before and a slow new server (Windows): the client must not keep the old
+# server awake by knocking on it (owner's PC, 2026-12-23: it waited forever)
+L="$T/8c"; scene --test-child-delay 1.5 --test-drive "print:a;close" > "$L"; c=$?
+grep -q "world is still in use" "$L" && [ "$(grep -c "answered by another server" "$L")" -le 1 ] && line "$L" a | grep -q "axe=1 wood=2.*online=true" && [ $c -eq 12 ] && ok "reopened at once: waited for the old server, then started with the saved pack" || bad "reopen: $c $(tail -4 "$L")"
 S2=$(spid "$L"); ps -ww -o args= -p "$S2" | grep -qE -- "--idle-stop-seconds 15" && gone "$S" && gone "$S2" && ok "both servers ended by themselves (15 s idle stop without the helper)" || bad "idle: $S $S2"
 
 # 9. (last: it leaves a killed server's lock behind) no setting can orphan the child: idle stop asked to be OFF -> it still gets one
