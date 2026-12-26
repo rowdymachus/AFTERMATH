@@ -1,10 +1,11 @@
 # Effects and UI: how to connect them
 
-Made inside Godot, no downloads, no image files. Connected to the networked scene on
+Made inside Godot, no downloads. Connected to the networked scene on
 2026-12-26 (`scripts/client/play_effects.gd`, `net_scene.gd`, `play_local_scene.gd`; how, and
 what is different from below: ARCHITECTURE.md "What the player sees and hears").
 Effects and screens only show things. They never decide a result, save, or send anything.
-The look is a first try; the owner has not approved it yet.
+The owner found the first look "too idle, too cheap looking" (2026-12-26). The screens were redone the same
+day; no function changed its name or meaning. The owner on the new look: "not bad, good for now" (2026-12-26).
 
 No `class_name` is used. Load everything by path, for example:
 
@@ -41,18 +42,18 @@ A `CanvasLayer`. Add it to the tree first, then call:
 
 | Function | Shows |
 |---|---|
-| `set_pack(items)` | Pack with pictures. Same list as `inventory_changed`: `[{"item_id", "quantity"}]` |
+| `set_pack(items)` | Row of at least 6 places at the bottom; a place jumps when its number goes up. Same list as `inventory_changed`: `[{"item_id", "quantity"}]` |
 | `set_hint(text)` | Takes today's `hint_changed` lines as they are: `"E: Chop tree (5 left)"`, `""` |
-| `set_prompt(key, action, note := "")` | Press [E] Chop tree, 5 left |
+| `set_prompt(key, action, note := "")` | [E] Chop tree, and "5 left" below it |
 | `set_info(text)` / `clear_prompt()` | Text without a key / nothing |
-| `show_message(text, kind := "info", seconds := 3.0)` | Short message; kind `info`, `good` or `bad`. At most 3 at once |
-| `show_gain(item_id, quantity)` | "+1 Wood" with its picture |
-| `show_save_warning(text := default)` / `clear_save_warning()` | Yellow "Not saved yet" box; stays until cleared |
-| `set_connection(state)` | `connecting`, `online`, `waiting`, `reconnecting`, `offline` |
-| `set_help(text)` | Key list at the bottom left; `""` hides it |
+| `show_message(text, kind := "info", seconds := 3.0)` | Short message; kind `info`, `good` or `bad`. At most 3 at once; the same words twice do not pile up; `bad` shakes |
+| `show_gain(item_id, quantity)` | "+1 Wood" with its picture, sliding in at the right. More of the same adds up in one line. Also makes the crosshair jump |
+| `show_save_warning(text := default)` / `clear_save_warning()` | "NOT SAVED YET" box with moving stripes; stays until cleared, then says "Saved" |
+| `set_connection(state)` | `connecting`, `online`, `waiting`, `reconnecting`, `offline`. "Connected" fades after 3 s and leaves the green light |
+| `set_help(text)` | Key list at the bottom left: parts split by `·`, first word drawn as a key, `[...]` as a small note. Gets faint after 14 s; `""` hides it |
 
 - `show_message` wants finished words. `Hud.reason_text()` already turns `TooFar` into words.
-- Item names come from `ItemConfig`. New items need a drawing in `item_icon.gd`; until then
+- Item names come from `ItemConfig`. New items need a picture (see below); until then
   they show a small sack.
 - The screen lets all clicks through, so mouse capture and placing walls keep working.
 
@@ -63,10 +64,20 @@ it recognises "still saving", "Sorry, ..." and `""` (hide). If those texts chang
 `local_play.gd`, call these directly instead: `show_starting()`, `show_still_saving()`,
 `show_problem(text, heading)`, `hide_screen()`.
 
+Behind the words is the camp at dusk with a live fire. It burns low when there is a problem. On `""` the
+words go at once and the picture fades away in 0.7 s. The tips are in `TIPS` in `waiting_screen.gd`.
+
+## Pictures (`assets/ui/art/`)
+
+`item_*.res`, `slot.res` and `camp.res` (about 0.3 MB together) are made from the game's own models by
+`assets/ui/source/bake_ui_art.gd`; how to run it is at the top of that file. For a new item: add it there and to
+`PICTURES` in `item_icon.gd`. They need no import. The waiting screen also uses
+`assets/world/textures/noise.res`.
+
 ## Theme
 
-`assets/ui/aftermath_theme.tres`. Title letters use a font already on the PC (Palatino, else
-Georgia, else any serif), so they can look a little different on another computer.
+`assets/ui/aftermath_theme.tres`. The letters are Bahnschrift, which comes with Windows 10 and 11.
+Another system uses its own narrow font, so it can look a little different there.
 
 ## Needs a change in the game code first (done 2026-12-26 for the networked game)
 
@@ -82,4 +93,5 @@ only logs them).
 
 Rendered at 1280x720 and 1920x1080 in the normal graphics mode, and at 1280x720 in Godot's
 Compatibility mode for weak PCs, in a separate copy of the project. No errors or warnings.
-Not checked: a real weak PC, and use inside the running game.
+The redone screens were rendered the same way on 2026-12-26 with the new world art, and `tests/feel_cli.gd` and
+`tests/cli.gd` were run with them. Not checked: a real weak PC, and playing with the new screens.

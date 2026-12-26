@@ -1,122 +1,128 @@
-[gd_resource type="Theme" load_steps=9 format=3]
+[gd_resource type="Theme" format=3]
 
-[sub_resource type="SystemFont" id="serif"]
-font_names = PackedStringArray("Palatino Linotype", "Book Antiqua", "Georgia", "serif")
-font_weight = 700
+[sub_resource type="SystemFont" id="base"]
+font_names = PackedStringArray("Bahnschrift", "DIN Alternate", "Roboto Condensed", "Arial Narrow", "sans-serif")
 
-[sub_resource type="StyleBoxFlat" id="panel"]
-bg_color = Color(0.118, 0.094, 0.075, 0.84)
-border_width_left = 1
-border_width_top = 1
-border_width_right = 1
-border_width_bottom = 1
-border_color = Color(0.45, 0.35, 0.24, 0.9)
-corner_radius_top_left = 4
-corner_radius_top_right = 4
-corner_radius_bottom_right = 4
-corner_radius_bottom_left = 4
-content_margin_left = 12.0
-content_margin_top = 8.0
-content_margin_right = 12.0
-content_margin_bottom = 8.0
+[sub_resource type="FontVariation" id="body"]
+base_font = SubResource("base")
+variation_opentype = { 2003072104: 88, 2003265652: 480 }
 
-[sub_resource type="StyleBoxFlat" id="slot"]
-bg_color = Color(0.2, 0.16, 0.125, 0.95)
-border_width_left = 1
-border_width_top = 1
-border_width_right = 1
-border_width_bottom = 1
-border_color = Color(0.36, 0.28, 0.2, 1)
-corner_radius_top_left = 3
-corner_radius_top_right = 3
-corner_radius_bottom_right = 3
-corner_radius_bottom_left = 3
-content_margin_left = 4.0
-content_margin_top = 4.0
-content_margin_right = 4.0
-content_margin_bottom = 4.0
+[sub_resource type="FontVariation" id="strong"]
+base_font = SubResource("base")
+variation_opentype = { 2003072104: 80, 2003265652: 700 }
 
-[sub_resource type="StyleBoxFlat" id="key"]
-bg_color = Color(0.91, 0.85, 0.72, 1)
-border_width_bottom = 3
-border_color = Color(0.6, 0.5, 0.36, 1)
-corner_radius_top_left = 4
-corner_radius_top_right = 4
-corner_radius_bottom_right = 4
-corner_radius_bottom_left = 4
-content_margin_left = 9.0
-content_margin_top = 1.0
-content_margin_right = 9.0
+[sub_resource type="FontVariation" id="caps"]
+base_font = SubResource("base")
+variation_opentype = { 2003072104: 80, 2003265652: 700 }
+spacing_glyph = 2
+
+[sub_resource type="FontVariation" id="title"]
+base_font = SubResource("base")
+variation_opentype = { 2003072104: 75, 2003265652: 700 }
+spacing_glyph = 12
+
+[sub_resource type="Gradient" id="fade"]
+offsets = PackedFloat32Array(0, 0.22, 0.78, 1)
+colors = PackedColorArray(0.04, 0.04, 0.04, 0, 0.04, 0.04, 0.04, 0.62, 0.04, 0.04, 0.04, 0.62, 0.04, 0.04, 0.04, 0)
+
+[sub_resource type="GradientTexture2D" id="fade_tex"]
+gradient = SubResource("fade")
+width = 128
+height = 4
+
+[sub_resource type="StyleBoxTexture" id="fade_box"]
+content_margin_left = 44.0
+content_margin_top = 6.0
+content_margin_right = 48.0
+content_margin_bottom = 7.0
+texture = SubResource("fade_tex")
+
+[sub_resource type="Gradient" id="side"]
+offsets = PackedFloat32Array(0, 0.55, 1)
+colors = PackedColorArray(0.04, 0.04, 0.04, 0, 0.04, 0.04, 0.04, 0.6, 0.04, 0.04, 0.04, 0.78)
+
+[sub_resource type="GradientTexture2D" id="side_tex"]
+gradient = SubResource("side")
+width = 128
+height = 4
+
+[sub_resource type="StyleBoxTexture" id="side_box"]
+content_margin_left = 54.0
+content_margin_top = 3.0
+content_margin_right = 20.0
 content_margin_bottom = 3.0
-
-[sub_resource type="StyleBoxFlat" id="message"]
-bg_color = Color(0.118, 0.094, 0.075, 0.72)
-corner_radius_top_left = 4
-corner_radius_top_right = 4
-corner_radius_bottom_right = 4
-corner_radius_bottom_left = 4
-content_margin_left = 12.0
-content_margin_top = 4.0
-content_margin_right = 14.0
-content_margin_bottom = 4.0
+texture = SubResource("side_tex")
 
 [sub_resource type="StyleBoxFlat" id="warning"]
-bg_color = Color(0.93, 0.66, 0.2, 0.97)
-border_width_left = 1
-border_width_top = 1
-border_width_right = 1
-border_width_bottom = 1
-border_color = Color(0.36, 0.2, 0.03, 1)
-corner_radius_top_left = 4
-corner_radius_top_right = 4
-corner_radius_bottom_right = 4
-corner_radius_bottom_left = 4
-content_margin_left = 16.0
-content_margin_top = 8.0
-content_margin_right = 18.0
-content_margin_bottom = 9.0
-
-[sub_resource type="StyleBoxFlat" id="backdrop"]
-bg_color = Color(0.086, 0.07, 0.057, 1)
+bg_color = Color(0.075, 0.07, 0.065, 0.94)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(1, 0.7, 0.16, 1)
+corner_radius_top_left = 10
+corner_radius_top_right = 10
+corner_radius_bottom_right = 10
+corner_radius_bottom_left = 10
+corner_detail = 1
+content_margin_left = 22.0
+content_margin_top = 10.0
+content_margin_right = 22.0
+content_margin_bottom = 11.0
+shadow_color = Color(0, 0, 0, 0.45)
+shadow_size = 8
 
 [resource]
-default_font_size = 16
-Label/colors/font_color = Color(0.95, 0.91, 0.82, 1)
-PanelContainer/styles/panel = SubResource("panel")
+default_font = SubResource("body")
+default_font_size = 17
+Label/colors/font_color = Color(0.94, 0.92, 0.87, 1)
 HBoxContainer/constants/separation = 8
 VBoxContainer/constants/separation = 6
-SlotPanel/base_type = &"PanelContainer"
-SlotPanel/styles/panel = SubResource("slot")
-KeyPanel/base_type = &"PanelContainer"
-KeyPanel/styles/panel = SubResource("key")
-MessagePanel/base_type = &"PanelContainer"
-MessagePanel/styles/panel = SubResource("message")
+FadePanel/base_type = &"PanelContainer"
+FadePanel/styles/panel = SubResource("fade_box")
+SidePanel/base_type = &"PanelContainer"
+SidePanel/styles/panel = SubResource("side_box")
 WarningPanel/base_type = &"PanelContainer"
 WarningPanel/styles/panel = SubResource("warning")
-Backdrop/base_type = &"Panel"
-Backdrop/styles/panel = SubResource("backdrop")
-KeyLabel/base_type = &"Label"
-KeyLabel/colors/font_color = Color(0.17, 0.12, 0.08, 1)
-KeyLabel/font_sizes/font_size = 17
+ActionLabel/base_type = &"Label"
+ActionLabel/fonts/font = SubResource("strong")
+ActionLabel/font_sizes/font_size = 23
+NoteLabel/base_type = &"Label"
+NoteLabel/colors/font_color = Color(1, 0.7, 0.36, 1)
+NoteLabel/font_sizes/font_size = 15
+GainNumber/base_type = &"Label"
+GainNumber/colors/font_color = Color(1, 0.76, 0.42, 1)
+GainNumber/fonts/font = SubResource("strong")
+GainNumber/font_sizes/font_size = 26
 SmallLabel/base_type = &"Label"
-SmallLabel/colors/font_color = Color(0.82, 0.76, 0.65, 1)
-SmallLabel/font_sizes/font_size = 13
-WorldLabel/base_type = &"Label"
-WorldLabel/colors/font_color = Color(0.96, 0.93, 0.86, 1)
-WorldLabel/colors/font_outline_color = Color(0.1, 0.08, 0.06, 0.8)
-WorldLabel/constants/outline_size = 5
-WorldLabel/font_sizes/font_size = 13
+SmallLabel/colors/font_color = Color(0.9, 0.87, 0.81, 0.86)
+SmallLabel/colors/font_shadow_color = Color(0, 0, 0, 0.7)
+SmallLabel/constants/shadow_offset_x = 1
+SmallLabel/constants/shadow_offset_y = 1
+SmallLabel/fonts/font = SubResource("body")
+SmallLabel/font_sizes/font_size = 14
+ShadowLabel/base_type = &"Label"
+ShadowLabel/colors/font_shadow_color = Color(0, 0, 0, 0.75)
+ShadowLabel/constants/shadow_offset_x = 1
+ShadowLabel/constants/shadow_offset_y = 1
+ShadowLabel/font_sizes/font_size = 17
 WarningTitle/base_type = &"Label"
-WarningTitle/colors/font_color = Color(0.16, 0.09, 0.02, 1)
-WarningTitle/fonts/font = SubResource("serif")
-WarningTitle/font_sizes/font_size = 19
+WarningTitle/colors/font_color = Color(1, 0.76, 0.26, 1)
+WarningTitle/fonts/font = SubResource("caps")
+WarningTitle/font_sizes/font_size = 24
 WarningText/base_type = &"Label"
-WarningText/colors/font_color = Color(0.16, 0.09, 0.02, 1)
-WarningText/font_sizes/font_size = 14
+WarningText/font_sizes/font_size = 16
 GameTitle/base_type = &"Label"
-GameTitle/colors/font_color = Color(0.93, 0.76, 0.45, 1)
-GameTitle/fonts/font = SubResource("serif")
-GameTitle/font_sizes/font_size = 46
+GameTitle/colors/font_color = Color(0.96, 0.92, 0.85, 1)
+GameTitle/colors/font_shadow_color = Color(0, 0, 0, 0.55)
+GameTitle/constants/shadow_offset_x = 0
+GameTitle/constants/shadow_offset_y = 4
+GameTitle/constants/shadow_outline_size = 6
+GameTitle/fonts/font = SubResource("title")
+GameTitle/font_sizes/font_size = 92
 Heading/base_type = &"Label"
-Heading/fonts/font = SubResource("serif")
-Heading/font_sizes/font_size = 24
+Heading/colors/font_shadow_color = Color(0, 0, 0, 0.7)
+Heading/constants/shadow_offset_x = 1
+Heading/constants/shadow_offset_y = 2
+Heading/fonts/font = SubResource("strong")
+Heading/font_sizes/font_size = 31

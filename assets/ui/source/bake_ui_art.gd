@@ -36,7 +36,7 @@ func _icon(id: String, model: Node3D, turn: Vector3) -> void:
 	env.environment.ambient_light_color = Color(0.62, 0.68, 0.8)
 	env.environment.ambient_light_energy = 0.55
 	view.add_child(env)
-	_sun(view, Vector3(-42, -38, 0), Color(1.0, 0.9, 0.74), 1.9, true)
+	_sun(view, Vector3(-42, -38, 0), Color(1.0, 0.92, 0.8), 2.5, true)
 	_sun(view, Vector3(-12, 150, 0), Color(1.0, 0.68, 0.36), 1.5, false)
 	var holder := Node3D.new()
 	view.add_child(holder)
@@ -46,7 +46,7 @@ func _icon(id: String, model: Node3D, turn: Vector3) -> void:
 	var box := _bounds(holder)
 	var cam := Camera3D.new()
 	cam.projection = Camera3D.PROJECTION_ORTHOGONAL
-	cam.size = maxf(box.size.x, box.size.y) * 1.1
+	cam.size = maxf(box.size.x, box.size.y) * 1.03
 	cam.position = box.get_center() + Vector3(0, 0, 10)
 	view.add_child(cam)
 	for i in 4:
@@ -89,7 +89,8 @@ func _axe() -> Node3D:
 		n.rotation_degrees.y = 90
 	var tilt := Node3D.new()
 	tilt.add_child(n)
-	tilt.rotation_degrees = Vector3(8, -18, -38)
+	n.scale = Vector3(1.5, 1.0, 1.25)
+	tilt.rotation_degrees = Vector3(8, -18, -45)
 	return tilt
 
 
@@ -118,7 +119,7 @@ func _flat(color: Color) -> StandardMaterial3D:
 func _bark() -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.albedo_texture = load(WORLD + "textures/bark.res")
-	m.albedo_color = Color(0.8, 0.58, 0.42)
+	m.albedo_color = Color(0.5, 0.37, 0.27)
 	m.uv1_scale = Vector3(2, 1, 1)
 	m.roughness = 0.95
 	return m
@@ -195,8 +196,8 @@ func _slot() -> void:
 				continue
 			var g := grain.get_noise_2d(x, y)
 			var s := scratch.get_noise_2d((x + y) * 0.35, (x - y) * 3.0)
-			var c := Color(0.135, 0.13, 0.125).lerp(Color(0.24, 0.225, 0.205), clampf(0.42 + g * 0.8, 0, 1))
-			c = c.lerp(Color(0.36, 0.2, 0.1), clampf((g - 0.16) * 3.0, 0, 0.5))      # rust
+			var c := Color(0.135, 0.13, 0.125).lerp(Color(0.24, 0.225, 0.205), clampf(0.42 + g * 0.5, 0, 1))
+			c = c.lerp(Color(0.36, 0.2, 0.1), clampf((g - 0.2) * 1.6, 0, 0.22))      # rust
 			c = c.lerp(Color(0.42, 0.4, 0.37), clampf((s - 0.42) * 2.4, 0, 0.4))     # scratches
 			var light := 1.12 - 0.34 * float(y) / N
 			c = Color(c.r * light, c.g * light, c.b * light, 0.93)
@@ -224,75 +225,78 @@ func _camp() -> void:
 	root.add_child(view)
 	var env: Environment = (load(WORLD + "materials/daylight_environment.tres") as Environment).duplicate(true)
 	var sky: ShaderMaterial = env.sky.sky_material.duplicate()
-	sky.set_shader_parameter("top_color", Color(0.075, 0.105, 0.17))
-	sky.set_shader_parameter("horizon_color", Color(0.86, 0.42, 0.2))
+	sky.set_shader_parameter("top_color", Color(0.05, 0.1, 0.19))
+	sky.set_shader_parameter("horizon_color", Color(0.72, 0.36, 0.2))
 	sky.set_shader_parameter("below_color", Color(0.1, 0.08, 0.07))
-	sky.set_shader_parameter("cloud_color", Color(0.55, 0.27, 0.2))
-	sky.set_shader_parameter("cloud_cover", 0.62)
+	sky.set_shader_parameter("cloud_color", Color(0.36, 0.2, 0.2))
+	sky.set_shader_parameter("cloud_cover", 0.45)
 	env.sky.sky_material = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color(0.3, 0.36, 0.5)
 	env.ambient_light_energy = 0.4
-	env.fog_light_color = Color(0.62, 0.32, 0.18)
+	env.fog_light_color = Color(0.36, 0.23, 0.2)
 	env.fog_density = 0.007
 	var we := WorldEnvironment.new()
 	we.environment = env
 	view.add_child(we)
-	_sun(view, Vector3(-7, 200, 0), Color(1.0, 0.5, 0.24), 0.9, true)
+	_sun(view, Vector3(-7, 200, 0), Color(1.0, 0.36, 0.14), 0.7, true)
 	for what in ["ground.tscn", "heartland_dressing.tscn"]:
 		view.add_child(load(WORLD + what).instantiate())
+	var camp := Node3D.new()
+	camp.position = Vector3(-1.9, 0, 0.1)       # the fire lies on the bare patch of earth
+	view.add_child(camp)
 	print("oak ", _mesh_box(load(WORLD + "oak_tree.tscn").instantiate()), " wall ", _mesh_box(load(WORLD + "plank_wall.tscn").instantiate()))
 	for t in [[-6.2, -4.0, 1.15, 20], [7.6, -7.0, 1.25, 130], [-11.0, -14.0, 1.2, 250], [12.0, -17.0, 1.1, 60], [3.0, -24.0, 1.0, 10], [-3.5, -28.0, 1.1, 90]]:
 		var o: Node3D = load(WORLD + "oak_tree.tscn").instantiate()
 		o.position = Vector3(t[0], 0, t[1])
 		o.scale = Vector3.ONE * float(t[2])
 		o.rotation_degrees.y = t[3]
-		view.add_child(o)
+		camp.add_child(o)
 	# a half finished shelter beside the fire
 	for w in [[3.4, -4.9, 0, 0], [5.1, -3.4, 78, 0]]:
 		var p: Node3D = load(WORLD + "plank_wall.tscn").instantiate()
 		p.position = Vector3(w[0], 0, w[1])
 		p.rotation_degrees = Vector3(w[3], w[2], 0)
-		view.add_child(p)
+		camp.add_child(p)
 	var saw: Node3D = load(WORLD + "oak_stump.tscn").instantiate()
 	saw.position = Vector3(1.0, 0, -4.4)
-	view.add_child(saw)
+	camp.add_child(saw)
 	# fire place: logs, stones and light. The flames themselves are drawn live by camp.gdshader.
 	var fire := Vector3(2.2, 0, -2.2)
 	for i in 5:
 		var stick := Node3D.new()
 		stick.position = fire + Vector3(0, 0.12, 0)
 		stick.rotation_degrees = Vector3(0, i * 72.0, 0)
-		view.add_child(stick)
+		camp.add_child(stick)
 		var c := CylinderMesh.new()
 		c.top_radius = 0.05
 		c.bottom_radius = 0.07
-		c.height = 0.75
-		_part(stick, c, _bark(), Vector3(0, 0, 0.2), Vector3(62, 0, 0))
+		c.height = 0.72
+		_part(stick, c, _bark(), Vector3(0, 0.18, 0.17), Vector3(-28, 0, 0))
 	for i in 9:
 		var r: Node3D = load(WORLD + "rock_small.tscn").instantiate()
 		var a := TAU * i / 9.0
 		r.position = fire + Vector3(cos(a), 0, sin(a)) * 0.62
 		r.scale = Vector3.ONE * 0.42
 		r.rotation.y = a * 3.0
-		view.add_child(r)
+		camp.add_child(r)
 	var glow := OmniLight3D.new()
 	glow.position = fire + Vector3(0, 0.75, 0.1)
-	glow.light_color = Color(1.0, 0.52, 0.2)
+	glow.light_color = Color(1.0, 0.64, 0.36)
 	glow.light_energy = 5.0
 	glow.omni_range = 9.0
 	glow.omni_attenuation = 1.2
 	glow.shadow_enabled = true
-	view.add_child(glow)
+	camp.add_child(glow)
 	var cam := Camera3D.new()
 	cam.fov = 46
-	view.add_child(cam)
-	cam.look_at_from_position(Vector3(-0.6, 1.25, 4.6), Vector3(0.1, 1.95, -4))
+	camp.add_child(cam)
+	cam.look_at_from_position(camp.position + Vector3(-0.6, 1.25, 4.6), camp.position + Vector3(0.1, 1.95, -4))
 	for i in 12:
 		await process_frame
 	await RenderingServer.frame_post_draw
-	print("FIRE uv ", cam.unproject_position(fire + Vector3(0, 0.15, 0)) / Vector2(view.size),
-		" top ", cam.unproject_position(fire + Vector3(0, 1.0, 0)) / Vector2(view.size))
+	print("FIRE uv ", cam.unproject_position(camp.position + fire + Vector3(0, 0.15, 0)) / Vector2(view.size),
+		" top ", cam.unproject_position(camp.position + fire + Vector3(0, 1.0, 0)) / Vector2(view.size))
 	var img := view.get_texture().get_image()
 	img.convert(Image.FORMAT_RGB8)
 	var tex := PortableCompressedTexture2D.new()

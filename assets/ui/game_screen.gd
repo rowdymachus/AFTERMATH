@@ -4,91 +4,83 @@ extends CanvasLayer
 ## Clicks and keys pass through it (it must never swallow mouse capture or building clicks).
 
 const ItemIcon := preload("res://assets/ui/item_icon.gd")
-const SLOT := 56.0
+const PackSlot := preload("res://assets/ui/pack_slot.gd")
+const KeyCap := preload("res://assets/ui/key_cap.gd")
+const MIN_SLOTS := 6
 const MAX_MESSAGES := 3
+const HELP_SECONDS := 14.0
 
-const GOOD := Color(0.62, 0.83, 0.45)
-const WAIT := Color(0.97, 0.75, 0.32)
-const BAD := Color(0.95, 0.5, 0.4)
-const PLAIN := Color(0.95, 0.91, 0.82)
+const GOOD := Color(0.66, 0.86, 0.48)
+const WAIT := Color(1.0, 0.72, 0.3)
+const BAD := Color(1.0, 0.5, 0.38)
+const PLAIN := Color(0.94, 0.92, 0.87)
 
-## state -> [text, colour]
+## state -> [text, colour, still busy]
 const CONNECTION := {
-	"connecting": ["Connecting...", WAIT],
-	"online": ["Connected", GOOD],
-	"waiting": ["Waiting for the server...", WAIT],
-	"reconnecting": ["Connection lost. Reconnecting...", WAIT],
-	"offline": ["Not connected", BAD],
+	"connecting": ["Connecting", WAIT, true],
+	"online": ["Connected", GOOD, false],
+	"waiting": ["The server is slow to answer", WAIT, true],
+	"reconnecting": ["Connection lost. Trying again", WAIT, true],
+	"offline": ["Not connected", BAD, false],
 }
 
 @onready var _root: Control = $Root
 @onready var _crosshair: Control = $Root/Crosshair
 @onready var _prompt: Control = $Root/Prompt
-@onready var _press: Label = $Root/Prompt/Row/Press
-@onready var _key: Control = $Root/Prompt/Row/Key
-@onready var _letter: Label = $Root/Prompt/Row/Key/Letter
-@onready var _action: Label = $Root/Prompt/Row/Action
-@onready var _note: Label = $Root/Prompt/Row/Note
-@onready var _connection_dot: Panel = $Root/Connection/Row/Dot
-@onready var _connection_text: Label = $Root/Connection/Row/Text
+@onready var _letter: Control = $Root/Prompt/Row/Key
+@onready var _action: Label = $Root/Prompt/Row/Words/Action
+@onready var _note: Label = $Root/Prompt/Row/Words/Note
+@onready var _connection_light: Control = $Root/Connection/Light
+@onready var _connection_text: Label = $Root/Connection/Text
 @onready var _save_warning: Control = $Root/SaveWarning
 @onready var _save_text: Label = $Root/SaveWarning/Column/Text
-@onready var _messages: VBoxContainer = $Root/Messages
-@onready var _empty: Label = $Root/Pack/Column/Empty
-@onready var _slots: GridContainer = $Root/Pack/Column/Slots
-@onready var _help: Label = $Root/Help
+@onready var _messages: Control = $Root/Messages      ## every short line, centre and right
+@onready var _empty: Label = $Root/Pack/Empty
+@onready var _slots: GridContainer = $Root/Pack/Places/Slots   ## places with something in them
+@onready var _spare: HBoxContainer = $Root/Pack/Places/Spare   ## empty places after them
+@onready var _help: VBoxContainer = $Root/Help
 
-var _dot_style := StyleBoxFlat.new()
+var _pack_known := false
+var _tweens := {}
 
 
 func _ready() -> void:
-	_dot_style.set_corner_radius_all(5)
-	_connection_dot.add_theme_stylebox_override("panel", _dot_style)
 	_let_clicks_through(_root)
 	set_connection("connecting")
-	set_pack([])
+	_messages.resized.connect(_arrange)
+	for i in MIN_SLOTS:
+		_spare.add_child(PackSlot.new())
 	set_help("")
+
+
+## One running movement per name: a new one replaces the old one.
+func _tween(id: String) -> Tween:
+	if _tweens.has(id):
+		_tweens[id].kill()
+	_tweens[id] = create_tween()
+	return _tweens[id]
 
 
 # ---------------------------------------------------------------- pack
 
 ## items: [{"item_id": "wood", "quantity": 3}, ...] - the same list `inventory_changed` sends.
+## A place whose item or number went up jumps (not for the first list after joining).
 func set_pack(items: Array) -> void:
-	for c in _slots.get_children():
-		_slots.remove_child(c)
-		c.queue_free()
-	for it: Dictionary in items:
-		_slots.add_child(_slot(str(it.get("item_id", "")), int(it.get("quantity", 0))))
-	_empty.visible = items.is_empty()
+	while _slots.get_child_count() < items.size():
+		_slots.add_child(PackSlot.new())
+	while _slots.get_child_count() > items.size():
+		_drop(_slots, _slots.get_child(-1))
+	for i in items.size():
+		var slot: Control = _slots.get_child(i)
+		var id := str(items[i].get("item_id", ""))
+		var n := int(items[i].get("quantity", 0))
+		slot.put(id, n, item_name(id), _pack_known and (id != slot.item_id or n > slot.quantity))
+	for i in _spare.get_child_count():
+		_spare.get_child(i).visible = i < MIN_SLOTS - items.size()
 	_slots.visible = not items.is_empty()
-
-
-func _slot(item_id: String, quantity: int) -> Control:
-	var column := VBoxContainer.new()
-	column.add_theme_constant_override("separation", 2)
-	var box := PanelContainer.new()
-	box.theme_type_variation = "SlotPanel"
-	box.custom_minimum_size = Vector2(SLOT, SLOT)
-	box.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	box.add_child(_icon(item_id, 44.0))
-	if quantity != 1:
-		var count := Label.new()
-		count.text = str(quantity)
-		count.theme_type_variation = "WorldLabel"
-		count.add_theme_font_size_override("font_size", 18)
-		count.add_theme_constant_override("outline_size", 9)
-		count.add_theme_color_override("font_outline_color", Color(0.1, 0.07, 0.05))
-		count.size_flags_horizontal = Control.SIZE_SHRINK_END
-		count.size_flags_vertical = Control.SIZE_SHRINK_END
-		box.add_child(count)
-	column.add_child(box)
-	var title := Label.new()
-	title.text = item_name(item_id)
-	title.theme_type_variation = "SmallLabel"
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	column.add_child(title)
-	_let_clicks_through(column)
-	return column
+	_spare.visible = items.size() < MIN_SLOTS
+	_empty.visible = items.is_empty()
+	_pack_known = true
 
 
 func _icon(item_id: String, pixels: float) -> Control:
@@ -102,10 +94,9 @@ static func item_name(item_id: String) -> String:
 	var known: Dictionary = ItemConfig.ITEMS.get(item_id, {})
 	return str(known.get("display_name", item_id.capitalize()))
 
-
 # ---------------------------------------------------------------- "Press E"
 
-## set_prompt("E", "Chop tree", "5 left") -> Press [E] Chop tree  5 left
+## set_prompt("E", "Chop tree", "5 left") -> [E] Chop tree / 5 left
 func set_prompt(key: String, action: String, note := "") -> void:
 	_show_prompt(key, action, note)
 
@@ -116,8 +107,8 @@ func set_info(text: String) -> void:
 
 
 func clear_prompt() -> void:
-	_prompt.visible = false
 	_crosshair.active = false
+	_prompt.visible = false
 
 
 ## Takes the game's hint lines as they are today: "E: Chop tree (5 left)", "" and so on.
@@ -137,8 +128,8 @@ func set_hint(text: String) -> void:
 
 
 func _show_prompt(key: String, action: String, note: String) -> void:
-	_press.visible = key != ""
-	_key.visible = key != ""
+	var fresh := not _prompt.visible or _action.text != action
+	_letter.visible = key != ""
 	_letter.text = key
 	_action.text = action
 	_note.text = note
@@ -146,72 +137,219 @@ func _show_prompt(key: String, action: String, note: String) -> void:
 	_prompt.visible = true
 	_prompt.reset_size()
 	_crosshair.active = key != ""
+	var t := _tween("prompt")
+	if fresh:
+		_prompt.modulate.a = 0.0
+		_prompt.pivot_offset = _prompt.size / 2.0
+		_prompt.scale = Vector2(0.86, 0.86)
+	t.set_parallel()
+	t.tween_property(_prompt, "modulate:a", 1.0, 0.12)
+	t.tween_property(_prompt, "scale", Vector2.ONE, 0.22).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 
 # ---------------------------------------------------------------- short messages
 
-## kind: "info", "good" or "bad". Goes away by itself.
+## kind: "info", "good" or "bad". Goes away by itself. The same words twice do not pile up.
 func show_message(text: String, kind := "info", seconds := 3.0) -> void:
-	_add_message(text, {"good": GOOD, "bad": BAD}.get(kind, PLAIN), "", seconds)
-
-
-## "+1 Wood" with its picture. Call it when the server confirmed the item.
-func show_gain(item_id: String, quantity: int) -> void:
-	_add_message("+%d %s" % [quantity, item_name(item_id)], GOOD, item_id, 2.2)
-
-
-func _add_message(text: String, color: Color, item_id: String, seconds: float) -> void:
 	if text == "":
 		return
-	while _messages.get_child_count() >= MAX_MESSAGES:
-		var old := _messages.get_child(0)
-		_messages.remove_child(old)
-		old.queue_free()
+	var line: Control = null
+	for c in _lines(false):
+		if c.get_meta("text") == text:
+			line = c
+	if line == null:
+		while _lines(false).size() >= MAX_MESSAGES:
+			_drop(_messages, _lines(false)[0])
+		var label := Label.new()
+		label.text = text
+		label.theme_type_variation = "ShadowLabel"
+		label.add_theme_color_override("font_color", {"good": GOOD, "bad": BAD}.get(kind, PLAIN))
+		line = _line(label, "FadePanel")
+		line.set_meta("text", text)
+		_arrange()
+	var panel: Control = line.get_child(0)
+	var t := _restart(line)
+	if kind == "bad":
+		# a short "no" shake
+		for x: float in [-9.0, 7.0, -5.0, 3.0, 0.0]:
+			t.tween_property(panel, "position:x", x, 0.045)
+	else:
+		panel.position.y = 12.0
+		t.tween_property(panel, "position:y", 0.0, 0.2).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	_leave(t, line, seconds)
+
+
+## "+1 Wood" with its picture, sliding in from the right. Call it when the server confirmed
+## the item. More of the same item adds up in the same line.
+func show_gain(item_id: String, quantity: int) -> void:
+	_crosshair.hit()
+	var line: Control = null
+	for c in _lines(true):
+		if c.get_meta("item") == item_id:
+			line = c
+	var number: Label
+	if line == null:
+		while _lines(true).size() >= MAX_MESSAGES:
+			_drop(_messages, _lines(true)[0])
+		var row := HBoxContainer.new()
+		number = Label.new()
+		number.theme_type_variation = "GainNumber"
+		row.add_child(number)
+		var what := Label.new()
+		what.text = item_name(item_id)
+		what.theme_type_variation = "ActionLabel"
+		row.add_child(what)
+		row.add_child(_icon(item_id, 42.0))
+		number.text = "+%d" % quantity
+		line = _line(row, "SidePanel")
+		line.set_meta("item", item_id)
+		line.set_meta("number", number)
+		line.set_meta("total", quantity)
+		_arrange()
+		line.get_child(0).position.x = line.size.x + 60.0
+	else:
+		number = line.get_meta("number")
+		line.set_meta("total", int(line.get_meta("total")) + quantity)
+		number.text = "+%d" % line.get_meta("total")
+		line.get_child(0).reset_size()
+		line.size = line.get_child(0).get_combined_minimum_size()
+		_arrange()
+		line.get_child(0).position.x = -10.0
+	var t := _restart(line)
+	t.tween_property(line.get_child(0), "position:x", 0.0, 0.28).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	number.modulate = Color(1.7, 1.6, 1.4)
+	t.parallel().tween_property(number, "modulate", Color.WHITE, 0.5)
+	_leave(t, line, 2.6)
+
+
+## One line. _arrange() places the holder; the panel inside it is free to move.
+func _line(content: Control, look: String) -> Control:
+	var holder := Control.new()
 	var panel := PanelContainer.new()
-	panel.theme_type_variation = "MessagePanel"
-	panel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	var row := HBoxContainer.new()
-	panel.add_child(row)
-	if item_id != "":
-		row.add_child(_icon(item_id, 24.0))
-	var label := Label.new()
-	label.text = text
-	label.add_theme_color_override("font_color", color)
-	row.add_child(label)
-	_let_clicks_through(panel)
-	_messages.add_child(panel)
-	var t := panel.create_tween()
+	panel.theme_type_variation = look
+	panel.add_child(content)
+	holder.add_child(panel)
+	_let_clicks_through(holder)
+	_messages.add_child(holder)
+	holder.size = panel.get_combined_minimum_size()
+	return holder
+
+
+## The gains ("+1 Wood") or the other lines, oldest first.
+func _lines(gains: bool) -> Array:
+	return _messages.get_children().filter(func(c: Node) -> bool: return c.has_meta("item") == gains and not c.is_queued_for_deletion())
+
+
+## Messages stand under the "E" line, the newest lowest; gains grow upward at the right edge.
+func _arrange() -> void:
+	var y := _messages.size.y / 2.0 + 112.0
+	for line: Control in _lines(false):
+		line.position = Vector2((_messages.size.x - line.size.x) / 2.0, y)
+		y += line.size.y + 4.0
+	y = _messages.size.y - 150.0
+	var newest_first := _lines(true)
+	newest_first.reverse()
+	for line: Control in newest_first:
+		y -= line.size.y
+		line.position = Vector2(_messages.size.x - line.size.x, y)
+		y -= 5.0
+
+func _restart(line: Control) -> Tween:
+	if line.has_meta("tween"):
+		(line.get_meta("tween") as Tween).kill()
+	line.modulate.a = 1.0
+	var t := line.create_tween()
+	line.set_meta("tween", t)
+	return t
+
+
+func _leave(t: Tween, line: Control, seconds: float) -> void:
 	t.tween_interval(seconds)
-	t.tween_property(panel, "modulate:a", 0.0, 0.4)
-	t.tween_callback(panel.queue_free)
+	t.tween_property(line, "modulate:a", 0.0, 0.35)
+	t.tween_callback(func() -> void:
+		line.queue_free()
+		_arrange())
+
+
+func _drop(list: Node, line: Node) -> void:
+	list.remove_child(line)
+	line.queue_free()
 
 
 # ---------------------------------------------------------------- save warning
 
 ## Stays on screen until clear_save_warning(). Call that only after a save has succeeded.
-func show_save_warning(text := "Your latest changes could be lost if the game closes now.") -> void:
+func show_save_warning(text := "Keep the game open. Your latest changes could be lost if it closes now.") -> void:
 	_save_text.text = text
+	if _save_warning.visible:
+		return
 	_save_warning.visible = true
 	_save_warning.reset_size()
+	_save_warning.position.y = -90.0
+	_tween("warning").tween_property(_save_warning, "position:y", 18.0, 0.4).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 
 func clear_save_warning() -> void:
-	_save_warning.visible = false
-
+	if _save_warning.visible:
+		_save_warning.visible = false
+		show_message("Saved", "good", 2.0)
 
 # ---------------------------------------------------------------- connection and help
 
 ## state: "connecting", "online", "waiting", "reconnecting" or "offline".
+## "Connected" goes away after a moment and leaves only the green light.
 func set_connection(state: String) -> void:
 	var c: Array = CONNECTION.get(state, CONNECTION["offline"])
 	_connection_text.text = c[0]
-	_dot_style.bg_color = c[1]
+	_connection_light.color = c[1]
+	_connection_light.busy = c[2]
+	_connection_text.modulate.a = 1.0
+	var t := _tween("connection")
+	if state == "online":
+		t.tween_interval(3.0)
+		t.tween_property(_connection_text, "modulate:a", 0.0, 0.6)
+	else:
+		t.tween_interval(0.01)
 
 
-## Small key list at the bottom left; "" hides it.
+## Key list at the bottom left, for example "WASD move · E use"; "" hides it. The first word
+## of each part is drawn as a key. It gets faint after a while.
 func set_help(text: String) -> void:
-	_help.text = text
+	for c in _help.get_children():
+		_drop(_help, c)
 	_help.visible = text != ""
+	var tag := ""
+	var open := text.find("[")
+	if open >= 0:
+		tag = text.substr(open).trim_prefix("[").trim_suffix("]")
+		text = text.substr(0, open)
+	for part in text.split("·", false):
+		var words := part.strip_edges()
+		if words == "":
+			continue
+		var row := HBoxContainer.new()
+		var key := KeyCap.new()
+		key.height = 20.0
+		key.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		key.text = words.get_slice(" ", 0).capitalize() if words[0] != words[0].to_upper() else words.get_slice(" ", 0)
+		row.add_child(key)
+		var what := Label.new()
+		what.theme_type_variation = "SmallLabel"
+		what.text = words.substr(words.get_slice(" ", 0).length() + 1).capitalize().to_lower()
+		what.text = what.text.left(1).to_upper() + what.text.substr(1)
+		row.add_child(what)
+		_help.add_child(row)
+	if tag != "":
+		var small := Label.new()
+		small.theme_type_variation = "SmallLabel"
+		small.text = tag
+		small.modulate.a = 0.6
+		_help.add_child(small)
+	_let_clicks_through(_help)
+	_help.modulate.a = 1.0
+	var t := _tween("help")
+	t.tween_interval(HELP_SECONDS)
+	t.tween_property(_help, "modulate:a", 0.4, 1.5)
 
 
 func _let_clicks_through(c: Control) -> void:

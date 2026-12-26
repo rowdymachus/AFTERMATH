@@ -1,8 +1,20 @@
-[gd_scene load_steps=4 format=3]
+[gd_scene format=3]
 
 [ext_resource type="Script" path="res://assets/ui/game_screen.gd" id="1"]
 [ext_resource type="Theme" path="res://assets/ui/aftermath_theme.tres" id="2"]
 [ext_resource type="Script" path="res://assets/ui/crosshair.gd" id="3"]
+[ext_resource type="Script" path="res://assets/ui/key_cap.gd" id="4"]
+[ext_resource type="Script" path="res://assets/ui/warning_stripes.gd" id="5"]
+[ext_resource type="Script" path="res://assets/ui/status_light.gd" id="6"]
+
+[sub_resource type="Gradient" id="floor"]
+colors = PackedColorArray(0.03, 0.03, 0.03, 0, 0.03, 0.03, 0.03, 0.55)
+
+[sub_resource type="GradientTexture2D" id="floor_tex"]
+gradient = SubResource("floor")
+width = 4
+height = 64
+fill_to = Vector2(0, 1)
 
 [node name="GameScreen" type="CanvasLayer"]
 script = ExtResource("1")
@@ -16,6 +28,18 @@ grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
 theme = ExtResource("2")
+
+[node name="Floor" type="TextureRect" parent="Root"]
+anchors_preset = 12
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_top = -150.0
+grow_horizontal = 2
+grow_vertical = 0
+mouse_filter = 2
+texture = SubResource("floor_tex")
+expand_mode = 1
 
 [node name="Crosshair" type="Control" parent="Root"]
 anchors_preset = 8
@@ -37,122 +61,120 @@ anchor_left = 0.5
 anchor_top = 0.5
 anchor_right = 0.5
 anchor_bottom = 0.5
-offset_top = 34.0
-offset_bottom = 34.0
+offset_top = 40.0
+offset_bottom = 40.0
 grow_horizontal = 2
-theme_type_variation = &"MessagePanel"
+theme_type_variation = &"FadePanel"
 
 [node name="Row" type="HBoxContainer" parent="Root/Prompt"]
+theme_override_constants/separation = 12
 
-[node name="Press" type="Label" parent="Root/Prompt/Row"]
-text = "Press"
-
-[node name="Key" type="PanelContainer" parent="Root/Prompt/Row"]
+[node name="Key" type="Control" parent="Root/Prompt/Row"]
 size_flags_vertical = 4
-theme_type_variation = &"KeyPanel"
+script = ExtResource("4")
+alive = true
 
-[node name="Letter" type="Label" parent="Root/Prompt/Row/Key"]
-theme_type_variation = &"KeyLabel"
-text = "E"
-horizontal_alignment = 1
+[node name="Words" type="VBoxContainer" parent="Root/Prompt/Row"]
+size_flags_vertical = 4
+theme_override_constants/separation = -3
 
-[node name="Action" type="Label" parent="Root/Prompt/Row"]
+[node name="Action" type="Label" parent="Root/Prompt/Row/Words"]
+theme_type_variation = &"ActionLabel"
 text = "Chop tree"
 
-[node name="Note" type="Label" parent="Root/Prompt/Row"]
-theme_type_variation = &"SmallLabel"
-text = "5 left"
+[node name="Note" type="Label" parent="Root/Prompt/Row/Words"]
+theme_type_variation = &"NoteLabel"
+text = "4 left"
 
-[node name="Connection" type="PanelContainer" parent="Root"]
+[node name="Connection" type="HBoxContainer" parent="Root"]
 anchors_preset = 1
 anchor_left = 1.0
 anchor_right = 1.0
-offset_left = -16.0
+offset_left = -20.0
 offset_top = 16.0
-offset_right = -16.0
+offset_right = -20.0
 offset_bottom = 16.0
 grow_horizontal = 0
-theme_type_variation = &"MessagePanel"
 
-[node name="Row" type="HBoxContainer" parent="Root/Connection"]
-
-[node name="Dot" type="Panel" parent="Root/Connection/Row"]
-custom_minimum_size = Vector2(10, 10)
-size_flags_vertical = 4
-
-[node name="Text" type="Label" parent="Root/Connection/Row"]
-theme_type_variation = &"SmallLabel"
+[node name="Text" type="Label" parent="Root/Connection"]
+theme_type_variation = &"ShadowLabel"
 text = "Connecting..."
+
+[node name="Light" type="Control" parent="Root/Connection"]
+custom_minimum_size = Vector2(18, 18)
+size_flags_vertical = 4
+script = ExtResource("6")
 
 [node name="SaveWarning" type="PanelContainer" parent="Root"]
 visible = false
 anchors_preset = 5
 anchor_left = 0.5
 anchor_right = 0.5
-offset_top = 16.0
-offset_bottom = 16.0
+offset_top = 18.0
+offset_bottom = 18.0
 grow_horizontal = 2
 theme_type_variation = &"WarningPanel"
 
 [node name="Column" type="VBoxContainer" parent="Root/SaveWarning"]
 theme_override_constants/separation = 0
 
+[node name="Stripes" type="Control" parent="Root/SaveWarning/Column"]
+custom_minimum_size = Vector2(0, 9)
+script = ExtResource("5")
+
+[node name="Gap" type="Control" parent="Root/SaveWarning/Column"]
+custom_minimum_size = Vector2(0, 6)
+
 [node name="Title" type="Label" parent="Root/SaveWarning/Column"]
 theme_type_variation = &"WarningTitle"
-text = "Not saved yet"
+text = "NOT SAVED YET"
 horizontal_alignment = 1
 
 [node name="Text" type="Label" parent="Root/SaveWarning/Column"]
 theme_type_variation = &"WarningText"
-text = "Your latest changes could be lost."
 horizontal_alignment = 1
 
-[node name="Messages" type="VBoxContainer" parent="Root"]
+[node name="Messages" type="Control" parent="Root"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="Pack" type="VBoxContainer" parent="Root"]
 anchors_preset = 7
 anchor_left = 0.5
 anchor_top = 1.0
 anchor_right = 0.5
 anchor_bottom = 1.0
-offset_top = -132.0
-offset_bottom = -132.0
+offset_top = -12.0
+offset_bottom = -12.0
 grow_horizontal = 2
 grow_vertical = 0
-mouse_filter = 2
-alignment = 2
 
-[node name="Pack" type="PanelContainer" parent="Root"]
-anchors_preset = 3
-anchor_left = 1.0
-anchor_top = 1.0
-anchor_right = 1.0
-anchor_bottom = 1.0
-offset_left = -16.0
-offset_top = -16.0
-offset_right = -16.0
-offset_bottom = -16.0
-grow_horizontal = 0
-grow_vertical = 0
-
-[node name="Column" type="VBoxContainer" parent="Root/Pack"]
-
-[node name="Title" type="Label" parent="Root/Pack/Column"]
+[node name="Empty" type="Label" parent="Root/Pack"]
 theme_type_variation = &"SmallLabel"
-text = "Pack"
+text = "Your pack is empty"
+horizontal_alignment = 1
 
-[node name="Empty" type="Label" parent="Root/Pack/Column"]
-text = "Nothing in it yet"
+[node name="Places" type="HBoxContainer" parent="Root/Pack"]
+theme_override_constants/separation = 6
+alignment = 1
 
-[node name="Slots" type="GridContainer" parent="Root/Pack/Column"]
+[node name="Slots" type="GridContainer" parent="Root/Pack/Places"]
 theme_override_constants/h_separation = 6
-theme_override_constants/v_separation = 6
-columns = 5
+theme_override_constants/v_separation = 4
+columns = 8
 
-[node name="Help" type="Label" parent="Root"]
+[node name="Spare" type="HBoxContainer" parent="Root/Pack/Places"]
+theme_override_constants/separation = 6
+[node name="Help" type="VBoxContainer" parent="Root"]
 anchors_preset = 2
 anchor_top = 1.0
 anchor_bottom = 1.0
-offset_left = 16.0
+offset_left = 20.0
 offset_top = -16.0
 offset_bottom = -16.0
 grow_vertical = 0
-theme_type_variation = &"WorldLabel"
+theme_override_constants/separation = 4
