@@ -4,7 +4,7 @@
 
 1. In Godot: **Project > Reload Current Project** (answer "Reload" if asked).
 2. Open `scenes/play_local.tscn` and press **F6** (not F5: that is the old standalone game).
-3. Click the window to capture the mouse. WASD walks, E uses, Esc frees the mouse.
+3. Click the window to capture the mouse. WASD walks, E uses, K turns the camera kick off, Esc frees the mouse.
    Grey box to the right of the spawn view = tool rack (take the axe), tall green box to the
    left = oak (chop), brown box ahead = sawhorse (does nothing yet).
 4. Close the window. There is no Windows stop helper yet, so the hidden server saves and ends
@@ -14,7 +14,7 @@
 Uses its own save (saves/g3_net_dev). Your old save slot_1 is never opened.
 
 
-Nothing here has been run on the owner's PC yet.
+The automatic tests have been run on this Windows PC (2026-12-26); nobody has played it by hand yet.
 
 Note: pressing F5 runs the **standalone** mode (the G2 single-process game). That is a
 temporary local mode, not the networked server/client architecture, which is still being
@@ -31,7 +31,7 @@ built and tested in the cloud. Do not try to run two game clients on this PC. Re
    (Optional: `certutil -hashfile <path to Godot_v4.8-stable_win64.exe.zip> SHA512`,
    compare with docs/WINDOWS_CHECK.md.)
 3. **Tests:** open `tests/TestRunner.tscn`, press **F6**. Expect
-   `AFTERMATH tests: 195 passed, 0 failed (15 files)` in the Output panel.
+   `AFTERMATH tests: 229 passed, 0 failed (16 files)` in the Output panel.
    Copy the last lines if anything fails.
 4. **Play once:** press **F5**. (Actions are refused for the first 1.5 s after start.)
    - Walk to the grey rack, look at it, **E** (axe).

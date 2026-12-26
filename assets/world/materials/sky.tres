@@ -1,0 +1,13 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://assets/world/shaders/sky.gdshader" id="1_ivbpp"]
+[ext_resource type="Texture2D" path="res://assets/world/textures/noise.res" id="2_f466e"]
+
+[resource]
+shader = ExtResource("1_ivbpp")
+shader_parameter/noise_tex = ExtResource("2_f466e")
+shader_parameter/top_color = Color(0.24, 0.46, 0.74, 1)
+shader_parameter/horizon_color = Color(0.72, 0.82, 0.87, 1)
+shader_parameter/below_color = Color(0.4, 0.46, 0.33, 1)
+shader_parameter/cloud_color = Color(1, 0.98, 0.94, 1)
+shader_parameter/cloud_cover = 0.5

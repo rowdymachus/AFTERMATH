@@ -1,0 +1,73 @@
+[gd_scene load_steps=9 format=3]
+
+[ext_resource type="Script" path="res://assets/effects/effect.gd" id="1"]
+[ext_resource type="Material" path="res://assets/effects/dust_material.tres" id="2"]
+
+[sub_resource type="StandardMaterial3D" id="spark_mat"]
+shading_mode = 0
+vertex_color_use_as_albedo = true
+vertex_color_is_srgb = true
+distance_fade_mode = 1
+distance_fade_min_distance = 0.2
+distance_fade_max_distance = 0.5
+
+[sub_resource type="SphereMesh" id="spark"]
+material = SubResource("spark_mat")
+radius = 0.016
+height = 0.11
+radial_segments = 4
+rings = 1
+
+[sub_resource type="Gradient" id="spark_colors"]
+offsets = PackedFloat32Array(0, 1)
+colors = PackedColorArray(1, 0.95, 0.72, 1, 1, 0.74, 0.28, 1)
+
+[sub_resource type="Curve" id="blink"]
+_data = [Vector2(0, 0.2), 0.0, 6.0, 0, 0, Vector2(0.25, 1), 0.0, 0.0, 0, 0, Vector2(1, 0), -1.0, 0.0, 0, 0]
+point_count = 3
+
+[sub_resource type="QuadMesh" id="quad"]
+material = ExtResource("2")
+size = Vector2(0.7, 0.7)
+
+[sub_resource type="Gradient" id="fade"]
+offsets = PackedFloat32Array(0, 1)
+colors = PackedColorArray(1, 0.88, 0.55, 0.55, 1, 0.8, 0.4, 0)
+
+[node name="PickupSparkle" type="Node3D"]
+script = ExtResource("1")
+copies = 2
+
+[node name="Sparks" type="CPUParticles3D" parent="."]
+emitting = false
+amount = 10
+lifetime = 0.55
+one_shot = true
+explosiveness = 0.9
+randomness = 0.3
+mesh = SubResource("spark")
+emission_shape = 1
+emission_sphere_radius = 0.12
+particle_flag_align_y = true
+direction = Vector3(0, 1, 0)
+spread = 80.0
+gravity = Vector3(0, -0.6, 0)
+initial_velocity_min = 0.7
+initial_velocity_max = 1.5
+damping_min = 1.0
+damping_max = 2.0
+scale_amount_min = 0.6
+scale_amount_max = 1.2
+scale_amount_curve = SubResource("blink")
+color_initial_ramp = SubResource("spark_colors")
+
+[node name="Pop" type="CPUParticles3D" parent="."]
+emitting = false
+amount = 1
+lifetime = 0.28
+one_shot = true
+explosiveness = 1.0
+mesh = SubResource("quad")
+gravity = Vector3(0, 0, 0)
+initial_velocity_max = 0.0
+color_ramp = SubResource("fade")

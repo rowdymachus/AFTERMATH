@@ -1,0 +1,17 @@
+[gd_scene format=3]
+
+[ext_resource type="Environment" path="res://assets/world/materials/daylight_environment.tres" id="1_tea24"]
+
+[node name="Daylight" type="Node3D" unique_id=1557652047]
+
+[node name="Sun" type="DirectionalLight3D" parent="." unique_id=1149481877]
+transform = Transform3D(-0.61566144, -0.5272821, 0.5856061, 0, 0.7431448, 0.6691306, -0.7880108, 0.41195792, -0.4575256, 0, 0, 0)
+light_color = Color(1, 0.94, 0.82, 1)
+light_energy = 1.35
+shadow_enabled = true
+shadow_blur = 1.2
+directional_shadow_mode = 1
+directional_shadow_max_distance = 45.0
+
+[node name="Environment" type="WorldEnvironment" parent="." unique_id=769541524]
+environment = ExtResource("1_tea24")

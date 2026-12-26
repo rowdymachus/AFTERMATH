@@ -1,0 +1,44 @@
+[gd_scene load_steps=6 format=3]
+
+[ext_resource type="Script" path="res://assets/effects/footstep_dust.gd" id="1"]
+[ext_resource type="Material" path="res://assets/effects/dust_material.tres" id="2"]
+
+[sub_resource type="QuadMesh" id="quad"]
+material = ExtResource("2")
+size = Vector2(0.42, 0.42)
+
+[sub_resource type="Gradient" id="fade"]
+offsets = PackedFloat32Array(0, 0.15, 1)
+colors = PackedColorArray(0.76, 0.68, 0.53, 0, 0.76, 0.68, 0.53, 0.42, 0.8, 0.73, 0.6, 0)
+
+[sub_resource type="Curve" id="grow"]
+_data = [Vector2(0, 0.4), 0.0, 1.5, 0, 0, Vector2(1, 1), 0.0, 0.0, 0, 0]
+point_count = 2
+
+[node name="FootstepDust" type="Node3D"]
+script = ExtResource("1")
+copies = 3
+
+[node name="Dust" type="CPUParticles3D" parent="."]
+position = Vector3(0, 0.06, 0)
+emitting = false
+amount = 5
+lifetime = 0.6
+one_shot = true
+explosiveness = 1.0
+randomness = 0.3
+mesh = SubResource("quad")
+emission_shape = 1
+emission_sphere_radius = 0.08
+direction = Vector3(0, 0.6, 0)
+spread = 80.0
+gravity = Vector3(0, 0.1, 0)
+initial_velocity_min = 0.2
+initial_velocity_max = 0.6
+damping_min = 0.5
+damping_max = 1.0
+angle_max = 360.0
+scale_amount_min = 0.6
+scale_amount_max = 1.1
+scale_amount_curve = SubResource("grow")
+color_ramp = SubResource("fade")

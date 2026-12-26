@@ -17,6 +17,9 @@ extends RefCounted
 ##
 ## Load order: save.json, then save.json.bak. A file that exists but cannot be
 ## used is copied to save.json.corrupt-<unix time> and never overwritten or deleted.
+## A file that exists but cannot be OPENED (another program holds it) is not damaged: it is
+## tried again for about half a second, then the load is refused with "busy": true. The older
+## .bak is never used in its place: that would bring back an earlier state.
 
 const MAIN := "save.json"
 const TMP := "save.json.tmp"
@@ -78,64 +81,115 @@ func save(data: Dictionary) -> Dictionary:
 		return {"ok": false, "reason": "cannot open save directory"}
 	if dir.file_exists(main_name):
 		if dir.file_exists(bak_name):
-			var rm := dir.remove(bak_name)
+			var rm := retry_io(func() -> Error: return dir.remove(bak_name))
 			if rm != OK:
 				return {"ok": false, "reason": "cannot remove old backup: %s" % error_string(rm)}
-		var mv := dir.rename(main_name, bak_name) if fault != "rename_main" else ERR_FILE_CANT_WRITE
+		var mv := retry_io(func() -> Error: return dir.rename(main_name, bak_name)) if fault != "rename_main" else ERR_FILE_CANT_WRITE
 		if mv != OK:
 			return {"ok": false, "reason": "cannot move save to backup: %s" % error_string(mv)}
 	if crash_after_step == 2:
 		return {"ok": false, "reason": "simulated crash after step 2"}
 
-	var final := dir.rename(tmp_name, main_name) if fault != "rename_tmp" else ERR_FILE_CANT_WRITE
+	var final := retry_io(func() -> Error: return dir.rename(tmp_name, main_name)) if fault != "rename_tmp" else ERR_FILE_CANT_WRITE
 	if final != OK:
 		return {"ok": false, "reason": "cannot move temp into place: %s" % error_string(final)}
 	return {"ok": true, "reason": ""}
 
 
-## Returns {"ok", "data", "source", "notes", "reason"}.
+## Runs a delete or rename again for up to about half a second. On Windows a virus scanner
+## or the search indexer can hold a file for a moment, and Godot does not retry by itself.
+static func retry_io(op: Callable, tries: int = IO_TRIES) -> Error:
+	var err: Error = op.call()
+	while err != OK and tries > 1:
+		OS.delay_msec(IO_WAIT_MS)
+		err = op.call()
+		tries -= 1
+	return err
+
+
+const IO_TRIES := 10
+const IO_WAIT_MS := 50
+
+## Test hook: path -> true while another program is holding that file.
+static var is_held: Callable = Callable()
+
+
+## Reads a whole file: {"state": "ok" | "missing" | "busy", "text"}. "busy" = it is there but
+## could not be opened or read to its end within the retry time.
+static func read_file(path: String) -> Dictionary:
+	var out := {"state": "busy", "text": ""}
+	retry_io(func() -> Error:
+		if not FileAccess.file_exists(path):
+			out["state"] = "missing"
+			return OK
+		var f: FileAccess = null if is_held.is_valid() and is_held.call(path) else FileAccess.open(path, FileAccess.READ)
+		if f == null:
+			return ERR_FILE_CANT_OPEN
+		var size := f.get_length()
+		var bytes := f.get_buffer(size)
+		if bytes.size() != size:
+			return ERR_FILE_CANT_READ
+		out["state"] = "ok"
+		out["text"] = bytes.get_string_from_utf8()
+		return OK)
+	return out
+
+
+## Returns {"ok", "data", "source", "notes", "reason", "busy"}. busy=true (with ok=false): a
+## file is in use by another program; nothing was copied or judged, it may work later.
 ## ok=true with source "new" means no save existed: data is a fresh template.
 ## ok=false means files exist but none is usable: do NOT start a game that would
 ## save over them. The unusable files have been copied aside (never deleted).
-func load_save(now: int) -> Dictionary:
+## keep_copies=false: a damaged file is not copied aside (for a pack nobody needs any more).
+func load_save(now: int, keep_copies: bool = true) -> Dictionary:
 	var notes: Array[String] = []
 	var dir := DirAccess.open(dir_path)
 	if dir == null:
-		return {"ok": false, "data": null, "source": "", "notes": notes, "reason": "cannot open save directory"}
+		return {"ok": false, "data": null, "source": "", "notes": notes, "reason": "cannot open save directory", "busy": false}
 	if dir.file_exists(tmp_name):
 		notes.append("found leftover %s from an interrupted save (ignored, kept)" % tmp_name)
-	var any_file := false
+	var damaged: Array[String] = []
 	for name in [main_name, bak_name]:
-		if not dir.file_exists(name):
+		var got := read_file(_p(name))
+		if got["state"] == "missing":
 			continue
-		any_file = true
-		var attempt := _try_load(name, now)
+		if got["state"] == "busy":
+			return {"ok": false, "data": null, "source": "", "notes": notes, "reason": "%s is in use by another program" % name, "busy": true}
+		var attempt := _try_load(got["text"], now)
 		if attempt["ok"]:
+			if keep_copies:
+				_copy_aside(damaged, now, notes)
 			if name == bak_name:
 				notes.append("loaded backup: main save missing or unusable")
 			notes.append_array(attempt["notes"])
-			return {"ok": true, "data": attempt["data"], "source": name, "notes": notes, "reason": ""}
+			return {"ok": true, "data": attempt["data"], "source": name, "notes": notes, "reason": "", "busy": false}
 		notes.append("%s unusable: %s" % [name, attempt["reason"]])
-		var copy_to := "%s.corrupt-%d" % [name, now]
-		if dir.file_exists(copy_to):
-			notes.append("%s already exists, left as is" % copy_to)
-		else:
-			var c := DirAccess.copy_absolute(_p(name), _p(copy_to))
-			if c == OK:
-				notes.append("copied %s to %s" % [name, copy_to])
-			else:
-				notes.append("could not copy %s aside: %s (original left in place)" % [name, error_string(c)])
-	if any_file:
-		return {"ok": false, "data": null, "source": "", "notes": notes, "reason": "no usable save file"}
+		damaged.append(name)
+	if not damaged.is_empty():
+		if keep_copies:
+			_copy_aside(damaged, now, notes)
+		return {"ok": false, "data": null, "source": "", "notes": notes, "reason": "no usable save file", "busy": false}
 	var fresh := SaveSchema.create_template()
 	SaveSchema.normalize(fresh, now)
-	return {"ok": true, "data": fresh, "source": "new", "notes": notes, "reason": ""}
+	return {"ok": true, "data": fresh, "source": "new", "notes": notes, "reason": "", "busy": false}
 
 
-func _try_load(name: String, now: int) -> Dictionary:
-	var text := FileAccess.get_file_as_string(_p(name))
+func _copy_aside(names: Array[String], now: int, notes: Array[String]) -> void:
+	for name in names:
+		var copy_to := "%s.corrupt-%d" % [name, now]
+		if FileAccess.file_exists(_p(copy_to)):
+			notes.append("%s already exists, left as is" % copy_to)
+			continue
+		var c := DirAccess.copy_absolute(_p(name), _p(copy_to))
+		if c == OK:
+			notes.append("copied %s to %s" % [name, copy_to])
+		else:
+			notes.append("could not copy %s aside: %s (original left in place)" % [name, error_string(c)])
+
+
+func _try_load(text: String, now: int) -> Dictionary:
 	if text.is_empty():
-		return {"ok": false, "reason": "empty or unreadable"}
+		return {"ok": false, "reason": "empty"}
 	var parsed := SaveSchema.from_json(text)
 	if not parsed["ok"]:
 		return {"ok": false, "reason": parsed["reason"]}

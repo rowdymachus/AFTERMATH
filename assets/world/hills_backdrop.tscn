@@ -1,0 +1,14 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://assets/world/meshes/hills.res" id="1_oe7hc"]
+[ext_resource type="MultiMesh" path="res://assets/world/meshes/far_trees.res" id="2_e5rjx"]
+
+[node name="HillsBackdrop" type="Node3D" unique_id=339203488]
+
+[node name="Hills" type="MeshInstance3D" parent="." unique_id=1382068508]
+cast_shadow = 0
+mesh = ExtResource("1_oe7hc")
+
+[node name="FarTrees" type="MultiMeshInstance3D" parent="." unique_id=761578805]
+cast_shadow = 0
+multimesh = ExtResource("2_e5rjx")

@@ -33,6 +33,11 @@ const REASONS: Dictionary = {
 	"ShuttingDown": "the server is stopping",
 	"RateLimited": "too fast, slow down",
 	"BadIntent": "invalid action",
+	"BadRequestId": "that did not reach the game properly, try again",
+	"RequestExpired": "that took too long, try again",
+	"UnknownNode": "nothing to use there",
+	"UnknownGiver": "nothing to use there",
+	"Invariant": "that is not possible right now",
 	"BadPosition": "invalid position",
 	"BadRotation": "invalid rotation",
 }
@@ -91,10 +96,14 @@ func message_text() -> String:
 
 
 func show_inventory(inv: Array) -> void:
+	_inv.text = pack_text(inv)
+
+
+static func pack_text(inv: Array) -> String:
 	var parts: Array[String] = []
 	for s in inv:
 		parts.append("%s x%d" % [s["item_id"], s["quantity"]])
-	_inv.text = "Pack: " + (", ".join(parts) if parts.size() > 0 else "empty")
+	return "Pack: " + (", ".join(parts) if parts.size() > 0 else "empty")
 
 
 func inventory_text() -> String:

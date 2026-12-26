@@ -1,0 +1,13 @@
+[gd_resource type="ShaderMaterial" format=4]
+
+[ext_resource type="Shader" path="res://assets/world/shaders/grass.gdshader" id="1_k5d5t"]
+[ext_resource type="Texture2D" path="res://assets/world/textures/noise.res" id="2_a8xc5"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_k5d5t")
+shader_parameter/noise_tex = ExtResource("2_a8xc5")
+shader_parameter/grass_dark = Color(0.22, 0.33, 0.12, 1)
+shader_parameter/grass_light = Color(0.45, 0.53, 0.21, 1)
+shader_parameter/earth = Color(0.42, 0.33, 0.22, 1)
+shader_parameter/worn = PackedVector4Array(6, 0, 1.5, 0, 0, 6, 2.3, 0, -6, 0, 1.9, 0, 0, -2, 1.5, 0)

@@ -2,3 +2,9 @@
 .godot/
 /android/
 tools/stopctl/build/
+# bought/generated sounds are not published; the game is silent without them
+assets/audio/sounds/
+/_backup*
+/_ready*
+.claude/*.lock
+.claude/settings.local.json

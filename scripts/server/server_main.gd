@@ -46,6 +46,10 @@ var _world := {}               ## the world document (role "world")
 var _players := {}             ## player id -> {"name", "session", "motion", "online", "log"}
 var _unreadable := {}          ## ids whose file is damaged: checked once per server run, because
                                ## every check copies the damaged file aside
+## A save failed and its changes are only in memory: tried again with every heartbeat.
+var _save_pending := false
+var _heartbeat_misses := 0
+const MAX_HEARTBEAT_MISSES := 5
 var _start_pos := HeartlandLayout.SPAWN
 var _give_tool := ""           ## DEV/test fixture: new profiles start with this tool
 ## Network movement: inputs only, server-integrated (ServerMotion, approval 2026-12-20).
@@ -70,6 +74,11 @@ var _consume_delay := 0.0     ## test-only window between checking and removing 
 var _stop_poll_left := 0.0
 var _refusal_logged := false
 const STOP_POLL_SECONDS := 0.2
+## Trees grow back by the clock alone (GameSession.node_remaining), so nobody would notice:
+## with a network the server looks once a second and tells the players (tell_nodes).
+const NODE_CHECK_SECONDS := 1.0
+var _node_check_left := 0.0
+var _stumps := {}              ## node id -> true: empty when last looked at or harvested
 const MAX_OWN_END := 3600.0   ## without stop control, an own end later than this is no end
 
 
@@ -195,8 +204,7 @@ func _ready() -> void:
 		store.release_lock()
 		_exit(3, "world could not be loaded: %s (nothing written)" % loaded["reason"])
 		return
-	session = GameSession.new(loaded["data"])
-	var ledger_note := RequestLedger.sanitize(session.save)
+	var ledger_note := _open_session(loaded["data"])
 	if ledger_note != "":
 		print("[server] ", ledger_note)
 	if loaded["source"] == "new":
@@ -262,9 +270,22 @@ func _process(delta: float) -> void:
 	_heartbeat_left -= delta
 	if _heartbeat_left <= 0.0:
 		_heartbeat_left = SplitSaveStore.LOCK_HEARTBEAT_SECONDS
-		if not store.heartbeat(int(Time.get_unix_time_from_system())):
-			_exit(5, "lost the world lock; stopping without writing")
-			return
+		match store.heartbeat_state(int(Time.get_unix_time_from_system())):
+			"ok":
+				_heartbeat_misses = 0
+			"retry" when _heartbeat_misses < MAX_HEARTBEAT_MISSES:
+				_heartbeat_misses += 1
+				print("[server] could not refresh the world lock (%d in a row); trying again" % _heartbeat_misses)
+			_:
+				_exit(5, "lost the world lock; stopping without writing")
+				return
+		if _save_pending:
+			var again := _save_changes()
+			print("[server] retrying the failed save: ok=%s %s" % [again["ok"], again["reason"]])
+		else:
+			var left := store.finish_journal(int(Time.get_unix_time_from_system()))
+			if left != "":
+				print("[server] the last journal could not be cleared yet: ", left)
 	var stop_now := _deadline > 0.0 and Time.get_ticks_msec() / 1000.0 >= _deadline
 	_stop_poll_left -= delta
 	if _stop_poll_left <= 0.0:
@@ -275,6 +296,11 @@ func _process(delta: float) -> void:
 			elif not _refusal_logged:
 				_refusal_logged = true
 				print("[server] stop request refused: NativeUnavailable (left in place, not consumed): ", _stop_file)
+	_node_check_left -= delta
+	if net != null and _node_check_left <= 0.0:
+		_node_check_left = NODE_CHECK_SECONDS
+		if _look_for_regrown():
+			net.tell_nodes()
 	if net != null and _idle_stop > 0.0:
 		_idle_for = _idle_for + delta if net.peer_count() == 0 else 0.0
 		if _idle_for >= _idle_stop:
@@ -335,9 +361,21 @@ func _player_doc(id: String) -> Dictionary:
 	return doc
 
 
+## The loaded world plus the old single-player pack. Tidying that pack in memory (a claim
+## it never recorded) is not a change to save: player_local.json is a backup and is only
+## written by dev fixtures. The next load tidies it again.
+func _open_session(data: Dictionary) -> String:
+	session = GameSession.new(data)
+	var note := RequestLedger.sanitize(session.save)
+	session.dirty = false
+	return note
+
+
 ## Saves the world and EVERY player with unsaved changes in one commit. If an earlier save
 ## failed, that player's half is still here and goes out with the next one.
 func _save_changes() -> Dictionary:
+	var failed_before := _save_pending
+	_save_pending = true
 	var docs := {}
 	for id in _players:
 		if _players[id]["session"].dirty:
@@ -349,6 +387,10 @@ func _save_changes() -> Dictionary:
 		for id in _players:
 			_players[id]["session"].dirty = false
 		session.dirty = false
+		_save_pending = false
+		_mark_adopted()
+		if failed_before and net != null:
+			net.tell_saved()             # players may still see "Not saved yet"
 	return r
 
 
@@ -380,6 +422,8 @@ func network_request(id: String, intent: Variant) -> Dictionary:
 			print("[server] %s by %s: request already applied, answered from the record (not executed)" % [intent["kind"], who])
 			return done
 	var r: Dictionary = _with_world(gs, func() -> Dictionary: return gs.handle_intent(intent))
+	if r["ok"] and r.has("remaining"):
+		_note_units(intent["node_id"], r["remaining"])   # everybody hears about this one anyway
 	if r["ok"] and gs.dirty:
 		# the record goes into the SAME save as the change: both persist or neither does
 		RequestLedger.record(gs.save, rid, r, int(Time.get_unix_time_from_system()))
@@ -400,6 +444,23 @@ func world_nodes() -> Dictionary:
 		for id in HeartlandLayout.NODES:
 			nodes[id] = session.node_remaining(id)
 		return nodes)
+
+
+## Remembers whether a node is empty. True when it was empty and has units again.
+func _note_units(id: String, units: int) -> bool:
+	if units <= 0:
+		_stumps[id] = true
+		return false
+	return _stumps.erase(id)
+
+
+## True once when at least one node has grown back. Only reads: nothing here is saved.
+func _look_for_regrown() -> bool:
+	var nodes := world_nodes()
+	var grown := false
+	for id in nodes:
+		grown = _note_units(id, nodes[id]) or grown
+	return grown
 
 
 ## What a (re)connecting player is told about their OWN state (nothing about others), so a
@@ -513,13 +574,17 @@ func greet(player_name: String, key: String, names_in_use: Array) -> Dictionary:
 func _open_player(id: String) -> String:
 	if _unreadable.has(id):
 		return "ProfileUnreadable"
+	if _save_pending and not _save_changes()["ok"]:
+		return "SaveFailed"                  # someone else's save failed and still does
 	var got := store.load_player(id, int(Time.get_unix_time_from_system()))
 	for n in got["notes"]:
 		print("[server] player %s: %s" % [id.left(9), n])
 	if not got["ok"]:
-		print("[server] player %s refused: profile not usable (%s); nothing was changed" % [id.left(9), got["reason"]])
-		if FileAccess.file_exists(world_dir.path_join(SplitSaveStore.JOURNAL)):
-			return "SaveFailed"              # an unfinished save, not this file: may work later
+		print("[server] player %s refused: profile not usable now (%s); nothing was changed" % [id.left(9), got["reason"]])
+		if got["reason"] == SplitSaveStore.LOCK_UNCHECKED:
+			return "WorldBusy"
+		if got["later"]:                     # not this profile's fault: asked again next time
+			return "SaveFailed" if FileAccess.file_exists(store.dir_path.path_join(SplitSaveStore.JOURNAL)) else "ProfileBusy"
 		_unreadable[id] = true
 		return "ProfileUnreadable"
 	var doc: Dictionary = got["doc"]
@@ -530,9 +595,18 @@ func _open_player(id: String) -> String:
 			known[k] = true
 		if known.size() >= MAX_PROFILES:
 			return "WorldFull"
-		if _local_is_unclaimed():
+		if _local_is_unclaimed(id):
 			doc = _adopt_local(id)
-	var gs := GameSession.new(SplitSaveStore.join(_world, doc))
+	var joined := SplitSaveStore.join(_world, doc)
+	var problem := SaveSchema.check_invariants(joined)
+	if problem != "":
+		# each file is valid alone but not together: only this player is refused
+		if _world.get(LEGACY_FIELD) == id and fresh:
+			_world.erase(LEGACY_FIELD)
+		print("[server] player %s refused: does not fit this world (%s); nothing was changed" % [id.left(9), problem])
+		_unreadable[id] = true
+		return "ProfileUnreadable"
+	var gs := GameSession.new(joined)
 	if gs.claims_note != "":
 		print("[server] player %s: %s" % [id.left(9), gs.claims_note])
 	var note := RequestLedger.sanitize(gs.save)
@@ -552,11 +626,29 @@ func _open_player(id: String) -> String:
 ## first new one to join. The world file records who, in the same commit as the new
 ## profile, so it can be handed out only once. player_local.json is never changed or
 ## deleted; it stays as the backup of that moment.
-const LEGACY_FIELD := "local_profile_adopted_by"
+const LEGACY_FIELD := SplitSaveStore.LEGACY_FIELD
 
 
-func _local_is_unclaimed() -> bool:
+## Second record of the adoption, beside the world file: world.json.bak can be older than
+## the adoption, and restoring it must not hand the pack out again.
+const ADOPTED_FILE := SplitSaveStore.ADOPTED_FILE
+
+
+func _mark_adopted() -> void:
+	var path := store.dir_path.path_join(ADOPTED_FILE)
+	if not _world.has(LEGACY_FIELD) or FileAccess.file_exists(path):
+		return
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f != null:
+		f.store_string(str(_world[LEGACY_FIELD]))
+		f.close()
+
+
+func _local_is_unclaimed(id: String) -> bool:
 	if _world.has(LEGACY_FIELD):
+		return false
+	var marker := store.dir_path.path_join(ADOPTED_FILE)
+	if FileAccess.file_exists(marker) and FileAccess.get_file_as_string(marker) != id:
 		return false
 	var d: Dictionary = session.save
 	return not d["inventory"].is_empty() or not d[GameSession.CLAIMS].is_empty() or int(d[RequestLedger.FIELD]["next_epoch"]) > 1

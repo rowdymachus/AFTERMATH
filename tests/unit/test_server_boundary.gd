@@ -169,14 +169,48 @@ func test_b07_client_stop_request_is_create_only() -> bool:
 	return true
 
 
+## The stop request has a fixed path under user://. For these tests user:// itself is moved
+## into a new folder under test_saves, so the real saves of whoever runs them are never
+## touched. False (and nothing may be written) if that did not work.
+func _own_user_dir() -> bool:
+	var real := ProjectSettings.globalize_path("user://").replace("\\", "/").trim_suffix("/")
+	var base := OS.get_data_dir().replace("\\", "/").trim_suffix("/") + "/"
+	var mine := "%s/test_saves/user_%d_%d" % [real, Time.get_ticks_usec(), randi()]
+	if real.begins_with(base):
+		ProjectSettings.set_setting("application/config/use_custom_user_dir", true)
+		ProjectSettings.set_setting("application/config/custom_user_dir_name", mine.trim_prefix(base))
+	var ok := ClientStopRequest.world_dir().begins_with(mine + "/")
+	check(ok, "the test must not use the real save folder: %s" % ClientStopRequest.world_dir())
+	return ok
+
+
+func _real_user_dir() -> void:
+	ProjectSettings.set_setting("application/config/use_custom_user_dir", false)
+	ProjectSettings.set_setting("application/config/custom_user_dir_name", "")
+
+
 func _b07_once(mode: String) -> void:
-	# Runs in this test process (role switched to client and restored); the DEV paths
-	# live in the test run's own user folder, never the owner's.
+	if _own_user_dir():
+		_b07_in_own_dir(mode)
+	_real_user_dir()
+	StoreAuthority._set_role_for_tests("server")
+
+
+## A link at `at` to `target`. Windows may not allow that (needs developer mode): noted there.
+func _link(target: String, at: String) -> bool:
+	var ok := DirAccess.open(at.get_base_dir()).create_link(target, at) == OK
+	if not ok and OS.get_name() == "Windows":
+		print("    note: links are not allowed for this Windows user; B07 link cases skipped")
+	else:
+		check(ok, "link created")
+	return ok
+
+
+func _b07_in_own_dir(mode: String) -> void:
+	# Runs in this test process (role switched to client and restored by the caller).
 	StoreAuthority._set_role_for_tests("client")
 	var path := ClientStopRequest.stop_path()
 	var parent := path.get_base_dir()
-	DirAccess.make_dir_recursive_absolute(parent)
-	OS.execute("rm", ["-rf", path])
 	# a world folder with its marker (the native helper only acts next to a real world)
 	DirAccess.make_dir_recursive_absolute(ClientStopRequest.world_dir())
 	var wf := FileAccess.open(ClientStopRequest.world_dir().path_join("world.json"), FileAccess.WRITE)
@@ -198,26 +232,21 @@ func _b07_once(mode: String) -> void:
 	check(not c["created"] and c["reason"] == "Exists", str(c))
 	check_eq(FileAccess.get_file_as_string(path), "someone else's bytes", "file untouched:")
 	DirAccess.remove_absolute(path)
-	if OS.get_name() == "Linux":
-		# a symlink at the stop path is never followed (target is not created/changed)
-		var target := parent.path_join("b07_target_%d" % randi())
-		OS.execute("ln", ["-s", target, path])
-		var d := ClientStopRequest.request_stop()
-		check(not d["created"] and d["reason"] == "Exists", "symlink: %s" % str(d))
-		check(not DirAccess.dir_exists_absolute(target) and not FileAccess.file_exists(target), "link target not created")
-		OS.execute("rm", ["-f", path])
-		# a parent folder replaced by a symlink is refused
-		var real_parent := parent + "_real_%d" % randi()
-		OS.execute("mv", [parent, real_parent])
-		OS.execute("ln", ["-s", real_parent, parent])
+	# a symlink at the stop path is never followed (target is not created/changed)
+	var target := parent.path_join("b07_target")
+	if not _link(target, path):
+		return
+	var d := ClientStopRequest.request_stop()
+	check(not d["created"] and d["reason"] == "Exists", "symlink: %s" % str(d))
+	check(not DirAccess.dir_exists_absolute(target) and not FileAccess.file_exists(target), "link target not created")
+	DirAccess.remove_absolute(path)
+	# a parent folder replaced by a symlink is refused
+	var real_parent := parent + "_real"
+	check_eq(DirAccess.rename_absolute(parent, real_parent), OK, "parent moved:")
+	if _link(real_parent, parent):
 		var e := ClientStopRequest.request_stop()
 		check(not e["created"] and e["reason"] == "ParentIsLink", "symlinked parent: %s" % str(e))
 		check(not DirAccess.dir_exists_absolute(real_parent.path_join(path.get_file())), "nothing created through the link")
-		OS.execute("rm", ["-f", parent])
-		OS.execute("mv", [real_parent, parent])
-	StoreAuthority._set_role_for_tests("server")
-
-
 
 
 func test_b08_network_gate_allows_only_approved_intents_from_joined_players() -> bool:
@@ -250,3 +279,48 @@ func test_b09_no_setting_leaves_a_server_without_an_end() -> bool:
 			args.append_array(["--port", "25000"])
 		check_eq(ServerMain.has_bounded_end(ServerMain.parse_args(args)), c[3], "%s:" % str(c))
 	return true
+
+
+func test_b10_a_refusal_that_will_not_change_is_told_at_once() -> bool:
+	if not _own_user_dir():
+		_real_user_dir()
+		return true
+	StoreAuthority._set_role_for_tests("client")
+	for c in [["ProfileUnreadable", "damaged"], ["BadKey", "key"], ["Version", "version"], ["WorldFull", "most players"],
+			["NameInUse", "name"], ["BadName", "name"]]:
+		var lp := _launcher()
+		var said := []
+		lp.status.connect(func(t: String) -> void: said.append(t))
+		lp._on_refused({"type": "refuse", "reason": c[0], "server_pid": 77})
+		check(lp._phase in ["stopping", "failed"], "%s: stops trying (%s)" % [c[0], lp._phase])
+		check(said.size() >= 1 and said.all(func(t: String) -> bool: return c[1] in t and not "too long" in t), "%s: %s" % [c[0], str(said)])
+		if lp._phase == "failed":
+			check_eq(lp._exit_code, 9, "%s exit code:" % c[0])
+		lp.free()
+	# temporary ones: keep trying, and if the time runs out say what we waited for
+	for reason in ["SaveFailed", "ProfileBusy", "WorldBusy", "AlreadyConnected", "ShuttingDown", "HelloTimeout"]:
+		var lp := _launcher()
+		var said := []
+		lp.status.connect(func(t: String) -> void: said.append(t))
+		lp._on_refused({"type": "refuse", "reason": reason, "server_pid": 77})
+		check(lp._phase == "starting" and said.is_empty(), "%s: keeps waiting" % reason)
+		lp._why = "timeout"
+		lp._end(11)
+		check(said.size() == 1 and ("too long" in said[0]) == (not LocalPlay.WAITED_FOR.has(reason)), "%s, time ran out: %s" % [reason, str(said)])
+		lp.free()
+	# another server on our port says nothing about us
+	for m in [{"reason": "ProfileUnreadable", "server_pid": 78}, {"reason": "ProfileUnreadable"}]:
+		var lp := _launcher()
+		lp._on_refused(m)
+		check(lp._phase == "starting" and (lp._retry_in == INF) == m.has("server_pid"), "not our server: %s" % str(m))
+		lp.free()
+	_real_user_dir()
+	_restore()
+	return true
+
+
+func _launcher() -> LocalPlay:
+	var lp := LocalPlay.new()
+	lp.show_status = true
+	lp._pid = 77
+	return lp

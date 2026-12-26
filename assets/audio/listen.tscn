@@ -1,0 +1,13 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://assets/audio/listen.gd" id="1"]
+[ext_resource type="PackedScene" path="res://assets/audio/sound_player.tscn" id="2"]
+
+[node name="Listen" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+script = ExtResource("1")
+
+[node name="SoundPlayer" parent="." instance=ExtResource("2")]

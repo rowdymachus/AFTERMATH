@@ -116,6 +116,19 @@ Invariants for every action:
   Guarantees, limits, recovery: docs/SAVE_RECOVERY.md; real-process tests: tests/lock_race.sh.
 - A journal that exists but cannot be proven intact (SHA-256, version, valid documents)
   FAILS CLOSED: nothing changes, the world does not open (X08: 21 cases).
+- **File in use (2026-12-25):** a file that exists but cannot be opened is retried for about
+  0.5 s, then refused; it is never treated as damaged. `.bak` is used only when the main file
+  is missing or was read and is damaged. world.json in use -> the server does not start; a
+  player file in use -> only that join is refused (B10, B11, X27).
+- **Journal left behind:** a journal whose files are not all written is never dropped. It is
+  finished and removed before a player file is read, and retried by the heartbeat (X28, P20-P22).
+- **Lock records** (owner.json in world.lock and world.commit) are written temp + rename. If
+  a stop falls in between, a whole `owner.json.tmp` counts as the record (X29-X31). Left over:
+  a kill between creating the lock folder and its first record, or between removing the record
+  and the folder, leaves an empty folder; it is refused (OwnerUnknown) and needs force_unlock.
+- **Known limit, accepted for now:** the server is single-threaded and commits world.json with
+  every unsaved player, so one player's locked file delays everyone's saves until it is
+  released: about 0.5 s per attempt.
 - The G2 `save.json` is migrated once (into the split files) and kept untouched as a
   backup. A broken G2 save refuses to start and nothing is written (X09, X10).
 - A player file without a world file refuses to start (X11).
@@ -126,6 +139,7 @@ Invariants for every action:
   stump on reload and regrows after 180 s of real time, including time the game was closed.
   Cooldowns use the session clock and are not saved.
 - No regrowth scheduler or world simulation: a node is checked when it is harvested or drawn.
+  With a network the server also looks once a second, only to tell the players (P27).
 - **Clock limitation (local single-player):** regrowth uses the computer's wall clock.
   If the system clock is moved forward, trees regrow early; moved back, they regrow late
   (up to the stored regrow_at). No anti-cheat or time service; accepted for the slice.
@@ -187,7 +201,8 @@ If the save cannot be loaded the game does not start and writes nothing.
   NameInUse) -> welcome. Intents/moves from a welcomed peer are answered NotAvailable *(as of step 1; since 2026-12-20 harvest/take_tool and move inputs are handled - see the later sections)*;
   nothing reaches GameSession over the network yet. A peer silent for 5 s is dropped
   (HelloTimeout). Every refusal is sent as {"type":"refuse","reason":<constant>} before
-  the disconnect.
+  the disconnect, with `server_pid` since 2026-12-25 (as in welcome; an older client ignores
+  it). A hello with a wrong version, name or key is told `Version` / `BadName` / `BadKey` (P16).
 - Invalid UTF-8 is rejected by Protocol.is_valid_utf8() BEFORE the engine decodes it
   (Godot otherwise prints a warning per bad packet: an attacker-driven log line).
 - Graceful stop with peers: stop file -> drain (peers told ShuttingDown, new hellos
@@ -254,7 +269,12 @@ If the save cannot be loaded the game does not start and writes nothing.
   tests/nonroot_stop.sh: no permission -> CannotCreate, nothing created;
   tests/lifecycle.sh: two simultaneous requests -> one created, one Exists, one stop.
 - Evidence: tests/lifecycle.sh (13 checks, separate processes, throwaway user folder).
-  Not covered: Windows (create_process, exit codes, ENet timeouts), the editor.
+  Windows: tests/windows/run_checks.ps1 (27 checks, real processes, throwaway user folder).
+  Not covered: the editor.
+- **Refused joins (2026-12-25):** a refusal that waiting cannot fix (damaged profile, full world,
+  wrong version, bad or taken name, bad key) is shown at once in plain words, exit 9. Temporary
+  ones (AlreadyConnected, ProfileBusy, WorldBusy, SaveFailed, ShuttingDown) keep waiting, and the
+  timeout then says why (unit B10 in test_server_boundary).
 
 ## G3.0 first gameplay network intent: HARVEST (owner approval 2026-12-20)
 
@@ -412,17 +432,22 @@ If the save cannot be loaded the game does not start and writes nothing.
   changes. A crash can never separate a tree from its wood; a player whose save failed goes
   out with the next save.
 - **Joining:** same key twice -> `AlreadyConnected`; name taken -> `NameInUse`; damaged
-  profile -> `ProfileUnreadable` (checked once per server run, never replaced); player files
+  profile -> `ProfileUnreadable` (checked once per server run, never replaced); profile in use
+  by another program -> `ProfileBusy` and world.lock/owner.json in use -> `WorldBusy` (P26)
+  (both temporary, tried again at the next hello); player files
   without world.json -> the world does not open.
 - **Old single-player pack:** `player_local.json` is handed to the FIRST new player who
   joins, once (`local_profile_adopted_by` in world.json, same commit). The old file is never
   changed or deleted. An older build still reads that old file, so going back shows the old
-  state, not newer progress.
+  state, not newer progress. Once adoption is recorded a damaged or busy player_local file no
+  longer matters; before that the world refuses to open and the files stay untouched (X32, P25).
 - **What others see:** after a harvest the other players get `world {nodes}` (units left).
+  When a tree has grown back, every joined player gets the same message once (P27).
   Players do not see each other and do not block each other. Positions are per player and
   not saved.
-- **Evidence:** unit P01-P09; `tests/net_multi.py` (4 players + a stolen key, kill -9,
-  restarts, simulated packet loss); `tests/upgrade.sh` (real b040acf build -> this build).
+- **Evidence:** unit P01-P27; `tests/net_multi.py` (4 players + a stolen key, kill -9,
+  restarts, simulated packet loss); `tests/upgrade.sh` (real b040acf build -> this build);
+  `tests/windows/run_checks.ps1` (kill as world.commit appears, restart, join without loss).
 - **Not done:** a second visible client joining from the game window, players on screen,
   crafting/building over the network, LAN, real accounts.
 
@@ -455,6 +480,24 @@ once welcomed by THAT child (pid checked), shows `NetScene`.
 - Evidence: unit M01-M06; `tests/play_scene.sh` (real processes, scripted input at the point
   where the keyboard is read); `tests/window_input.sh` (real window, real key/mouse events on
   a Linux virtual screen; not a human play test, not Windows).
+
+## What the player sees and hears (2026-12-26)
+
+- Only a client with a window loads any of it (`NetScene.present`); a server, a headless client
+  and the tests of the rules never touch `assets/` (F06, tests/feel_cli.gd). Nothing here is
+  sent, saved or decided (F05).
+- **Results drive it.** `NetScene._confirmed` / `_refused` run once per answer to a request of
+  ours: chop -> chips, camera kick, chop and pickup sound, sparkle, "+2 Wood"; last unit -> the
+  tree tips, dust when it lands, a stump stays; refusal -> error sound and plain words only.
+  The camera kick plays on the confirmed chop, not on the key press. It uses roll and picture
+  offset, so the aim ray stays put. Off: K, or `camera_kick` on scenes/play_local.tscn.
+- **Not saved yet:** `saved` false in a result shows the box, true clears it, no `saved` leaves it.
+  When a save that had failed works later, the server says so with the existing `world` message
+  (`{"saved": true}`, F04); a welcome clears it too (the server saves before it sends one).
+- **Waiting screen:** scenes/play_local.tscn shows every `LocalPlay.status` text; exit codes in
+  plain words, the console keeps the exact ones.
+- **Other players:** their last chop turns the tree into a stump. No sound or effect for them.
+- **Sounds folder missing** (`assets/audio/sounds`, not published): one console line, then silence.
 
 ## Stop-request replacement races (closed 2026-12-20)
 

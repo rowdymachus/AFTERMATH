@@ -36,6 +36,11 @@ const LEGACY_BASE := "save"
 const WORLD_BASE := "world"
 const LOCK_HEARTBEAT_SECONDS := 5.0
 
+## The old single-player pack (player_local.json) was handed to a keyed player: recorded in
+## the world document and, because world.json.bak can be older, in a file of its own.
+const LEGACY_FIELD := "local_profile_adopted_by"
+const ADOPTED_FILE := "player_local.adopted"
+
 var dir_path: String
 var player_id: String
 var holder := ""            ## display name of the lock holder (set by acquire_lock)
@@ -100,6 +105,8 @@ var is_alive: Callable = SplitSaveStore.process_alive
 ## Test hook: called inside _apply right before the given file is written ("world" /
 ## "player_<id>") - lets a test freeze a writer in the middle of a save.
 var before_file_write: Callable = Callable()
+## Test hook: called after an unfinished save was completed, before its journal is replaced.
+var before_journal_swap: Callable = Callable()
 
 
 static func host_id() -> String:
@@ -160,17 +167,69 @@ func _owner_path() -> String:
 func _read_json(path: String) -> Dictionary:
 	if not FileAccess.file_exists(path):
 		return {}
-	var j: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	var text := FileAccess.get_file_as_string(path)
+	for i in 5:                   # empty: being written, or held by another program right now
+		if text != "":
+			break
+		OS.delay_msec(20)
+		text = FileAccess.get_file_as_string(path)
+	var j: Variant = JSON.parse_string(text) if text != "" else null
 	return j if typeof(j) == TYPE_DICTIONARY else {"unreadable": true}
 
 
+## End of the temporary file _write_json writes first.
+const RECORD_TMP := ".tmp"
+
+
+## Replaces a lock record so that a whole one exists at every moment, wherever the process is
+## killed: written beside it, read back, then renamed over it. If the old record is in use
+## and cannot be replaced, it simply stays (false).
 func _write_json(path: String, d: Dictionary) -> bool:
-	var f := FileAccess.open(path, FileAccess.WRITE)
+	var tmp := path + RECORD_TMP
+	if not FileAccess.file_exists(path) and not _whole_record(tmp).is_empty():
+		# an earlier replace stopped half way: the temp file is the only record, keep it safe
+		if rename_op.call(tmp, path) != OK:
+			return false
+	var text := JSON.stringify(d)
+	var f := FileAccess.open(tmp, FileAccess.WRITE)
 	if f == null:
 		return false
-	f.store_string(JSON.stringify(d))
+	f.store_string(text)
 	f.close()
-	return true
+	if FileAccess.get_file_as_string(tmp) != text:
+		DirAccess.remove_absolute(tmp)
+		return false
+	return rename_op.call(tmp, path) == OK
+
+
+## A record written by _write_json. Where a rename cannot replace a file in one step (Windows),
+## a kill in between leaves no main file but a finished temp file: then that is the record.
+## A temp file beside a main file, or a half-written one, is never used.
+func _read_record(path: String) -> Dictionary:
+	for i in 3:
+		if FileAccess.file_exists(path):
+			return _read_json(path)
+		var spare := _whole_record(path + RECORD_TMP)
+		if not FileAccess.file_exists(path):
+			return spare
+	return {"unreadable": true}
+
+
+## The record in `path`, {} if there is none or it is not whole, "unreadable" if it is in use.
+func _whole_record(path: String) -> Dictionary:
+	if not FileAccess.file_exists(path):
+		return {}
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return {"unreadable": true}
+	var j := JSON.new()
+	if j.parse(f.get_as_text()) != OK or typeof(j.data) != TYPE_DICTIONARY:
+		return {}
+	return j.data
+
+
+## Test hook: lets a test make the rename of a lock record fail like a busy file on Windows.
+var rename_op: Callable = DirAccess.rename_absolute
 
 
 ## Can the writer recorded in `info` still write? "" = it is proven gone, else why not.
@@ -197,7 +256,7 @@ func acquire_lock(p_holder: String, now: int) -> Dictionary:
 		return {"ok": true, "reason": "", "took_over": false}
 	var took_over := false
 	if DirAccess.make_dir_absolute(_p(LOCK_DIR)) != OK:
-		var owner := _read_json(_owner_path())
+		var owner := _read_record(_owner_path())
 		var why := _still_a_writer(owner)
 		if why != "":
 			return {"ok": false, "reason": "LockedByOther", "why": why, "holder": owner.get("name", "?"),
@@ -208,7 +267,7 @@ func acquire_lock(p_holder: String, now: int) -> Dictionary:
 		# with its own live one (found by tests/lock_race.sh: two winners without this).
 		if DirAccess.make_dir_absolute(_p(TAKEOVER_DIR)) != OK:
 			return {"ok": false, "reason": "LockRace", "why": "TakeoverInProgress"}
-		var again := _read_json(_owner_path())
+		var again := _read_record(_owner_path())
 		var why2 := _still_a_writer(again) if DirAccess.dir_exists_absolute(_p(LOCK_DIR)) else "Gone"
 		if why2 != "" or again.get("token") != owner.get("token"):
 			DirAccess.remove_absolute(_p(TAKEOVER_DIR))
@@ -227,8 +286,11 @@ func acquire_lock(p_holder: String, now: int) -> Dictionary:
 	if gf != null:
 		gf.store_string(str(generation))
 		gf.close()
-	if not _write_owner(now):
+	if LocalSaveBackend.retry_io(func() -> Error: return OK if _write_owner(now) else FAILED) != OK:
+		if _read_record(_owner_path()).is_empty():
+			DirAccess.remove_absolute(_p(LOCK_DIR))   # never leave an empty lock behind
 		return {"ok": false, "reason": "LockWriteFailed"}
+	_journal_applied = false
 	return {"ok": true, "reason": "", "took_over": took_over, "generation": generation}
 
 
@@ -240,28 +302,40 @@ func _write_owner(now: int) -> bool:
 func holds_lock() -> bool:
 	if token == "":
 		return false
-	var owner := _read_json(_owner_path())
+	var owner := _read_record(_owner_path())
 	return owner.get("token") == token and int(owner.get("generation", -1)) == generation
 
 
 func heartbeat(now: int) -> bool:
-	if not holds_lock():
-		return false
-	return _write_owner(now)
+	return heartbeat_state(now) == "ok"
+
+
+## "ok", "lost" (the record is gone or names someone else: stop now) or "retry" (our record
+## could not be read this time; nobody can take over while this process lives, and every
+## save checks the lock again by itself). A record that is ours but could not be refreshed
+## (in use by another program) is "ok": its time is only shown, never judged.
+func heartbeat_state(now: int) -> String:
+	if token == "":
+		return "lost"
+	var owner := _read_record(_owner_path())
+	if owner.has("unreadable"):
+		return "retry"
+	if owner.get("token") != token or int(owner.get("generation", -1)) != generation:
+		return "lost"
+	_write_owner(now)
+	return "ok"
 
 
 func release_lock() -> void:
 	if holds_lock():
-		var record := FileAccess.get_file_as_string(_owner_path())
+		var record := _read_record(_owner_path())
+		DirAccess.remove_absolute(_owner_path() + RECORD_TMP)
 		DirAccess.remove_absolute(_owner_path())
 		if DirAccess.remove_absolute(_p(LOCK_DIR)) != OK:
 			# The folder could not be removed (e.g. the world folder became read-only).
 			# Put the owner record back: an EMPTY lock folder would be "OwnerUnknown"
 			# forever, while this record lets the next server prove this process gone.
-			var f := FileAccess.open(_owner_path(), FileAccess.WRITE)
-			if f != null:
-				f.store_string(record)
-				f.close()
+			_write_json(_owner_path(), record)
 	token = ""
 	holder = ""
 
@@ -287,7 +361,7 @@ static func force_unlock(dir: String, confirm: String, alive: Callable = Callabl
 		var d: String = dir.path_join(rec[0])
 		if not DirAccess.dir_exists_absolute(d):
 			continue
-		var why := probe._still_a_writer(probe._read_json(d.path_join(rec[1])))
+		var why := probe._still_a_writer(probe._read_record(d.path_join(rec[1])))
 		if why == "Alive":
 			return {"ok": false, "reason": "OwnerAlive", "where": rec[0]}
 		if why != "":
@@ -321,26 +395,62 @@ static func force_unlock(dir: String, confirm: String, alive: Callable = Callabl
 ## Short mutex around one commit. Returns "" or a refusal reason.
 func _enter_commit(now: int) -> String:
 	if DirAccess.make_dir_absolute(_p(COMMIT_DIR)) != OK:
-		var info := _read_json(_p(COMMIT_DIR).path_join("by.json"))
-		var why := _still_a_writer(info)
+		var info := _read_record(_p(COMMIT_DIR).path_join("by.json"))
+		# No record at all, while we hold the world lock: its writer died between creating
+		# the folder and signing it. Only a lock holder saves, and the lock is taken over
+		# only from a process proven gone, so nobody else can be in there. (A damaged,
+		# non-empty record is still refused: that is for a person to judge.)
+		# Our own token: an earlier save of THIS process could not remove its mutex.
+		var ours: bool = token != "" and info.get("token") == token
+		var unsigned := _record_is_empty() and holds_lock()
+		var why := "" if ours or unsigned else _still_a_writer(info)
 		if why != "":
 			return "Busy: a save from %s is still being written (%s)" % [str(info.get("name", "another game")), why]
 		var aside := "%s.dead-%d-%s" % [COMMIT_DIR, now, _random_hex(4)]
 		if DirAccess.rename_absolute(_p(COMMIT_DIR), _p(aside)) != OK or DirAccess.make_dir_absolute(_p(COMMIT_DIR)) != OK:
 			return "CommitRace"
-	_write_json(_p(COMMIT_DIR).path_join("by.json"), {"name": holder, "token": token, "host": host_id(),
-		"pid": OS.get_process_id(), "started": now})
+	var record := {"name": holder, "token": token, "host": host_id(), "pid": OS.get_process_id(), "started": now}
+	if LocalSaveBackend.retry_io(func() -> Error: return OK if _write_json(_p(COMMIT_DIR).path_join("by.json"), record) else FAILED) != OK:
+		for n in ["by.json" + RECORD_TMP, "by.json"]:
+			DirAccess.remove_absolute(_p(COMMIT_DIR).path_join(n))
+		DirAccess.remove_absolute(_p(COMMIT_DIR))
+		return "cannot write the save mutex"
 	if not holds_lock():
 		_leave_commit()
 		return "no lock: another process took over this world"
 	return ""
 
 
+## True only if the mutex record is absent (at most a half-written temp file is there) or
+## really 0 bytes long (not merely unreadable).
+func _record_is_empty() -> bool:
+	var path := _p(COMMIT_DIR).path_join("by.json")
+	if not FileAccess.file_exists(path):
+		for n in DirAccess.get_files_at(_p(COMMIT_DIR)):
+			if n != "by.json" + RECORD_TMP:
+				return false
+		return _whole_record(path + RECORD_TMP).is_empty()
+	var f := FileAccess.open(path, FileAccess.READ)
+	return f != null and f.get_length() == 0
+
+
 func _leave_commit() -> void:
-	var info := _read_json(_p(COMMIT_DIR).path_join("by.json"))
+	var info := _read_record(_p(COMMIT_DIR).path_join("by.json"))
 	if info.get("token") == token:
-		DirAccess.remove_absolute(_p(COMMIT_DIR).path_join("by.json"))
-		DirAccess.remove_absolute(_p(COMMIT_DIR))
+		for n in ["by.json" + RECORD_TMP, "by.json"]:
+			if FileAccess.file_exists(_p(COMMIT_DIR).path_join(n)):
+				_remove(_p(COMMIT_DIR).path_join(n))
+		if _remove(_p(COMMIT_DIR)) != OK:
+			# never leave an empty mutex: it would be "OwnerUnknown" for every later start
+			_write_json(_p(COMMIT_DIR).path_join("by.json"), info)
+
+
+func _remove(path: String) -> Error:
+	return LocalSaveBackend.retry_io(func() -> Error: return remove_op.call(path))
+
+
+## Test hook: lets a test make deletes fail the way a busy file does on Windows.
+var remove_op: Callable = DirAccess.remove_absolute
 
 
 # ---------------------------------------------------------------- split / join
@@ -443,24 +553,40 @@ func player_ids() -> Array:
 	return out.keys()
 
 
-## One player's document. {"ok", "doc", "source": "new"|..., "notes", "reason"}. An
-## unreadable profile is refused, never replaced by an empty one.
+## load_player's reason when owner.json could not be read, or no longer names this server.
+const LOCK_UNCHECKED := "the world lock cannot be checked right now"
+
+
+## One player's document. {"ok", "doc", "source": "new"|..., "notes", "reason", "later"}. An
+## unreadable profile is refused, never replaced by an empty one. later=true: nothing is wrong
+## with the profile itself, the same call may work in a moment.
 func load_player(id: String, now: int) -> Dictionary:
-	if not allowed or not holds_lock() or not valid_player_id(id):
-		return {"ok": false, "doc": {}, "source": "", "notes": [], "reason": "not available"}
-	if FileAccess.file_exists(_p(JOURNAL)):
-		# only after a save that failed half way: this file may be the old half
-		return {"ok": false, "doc": {}, "source": "", "notes": [], "reason": "an unfinished save must be completed first"}
+	var refuse := func(reason: String, notes: Array = [], later: bool = false) -> Dictionary:
+		return {"ok": false, "doc": {}, "source": "", "notes": notes, "reason": reason, "later": later}
+	if not allowed or not valid_player_id(id):
+		return refuse.call("not available")
+	if not holds_lock():
+		# owner.json may only be in use for a moment. Nothing is known about the profile, so it
+		# must not count as damaged; a lock that is really lost ends the server by its heartbeat.
+		return refuse.call(LOCK_UNCHECKED, [], true)
+	# a journal left behind: this player's file may be the old half of that save
+	var unfinished := finish_journal(now)
+	if unfinished != "":
+		return refuse.call("an unfinished save must be completed first: " + unfinished, [], true)
+	for end in [".json", ".json.bak", ".json.tmp"]:
+		if DirAccess.dir_exists_absolute(_p("player_" + id + end)):
+			# this player could never be saved, and would stop everyone else's saves too
+			return refuse.call("a folder is in the way: player_%s%s" % [id, end])
 	var r := LocalSaveBackend.new(dir_path, "player_" + id).load_save(now)
 	if not r["ok"]:
-		return {"ok": false, "doc": {}, "source": "", "notes": r["notes"], "reason": r["reason"]}
+		return refuse.call(r["reason"], r["notes"], r["busy"])
 	var doc: Dictionary = r["data"]
 	if r["source"] == "new":
 		doc["role"] = "player"
 		doc["player_id"] = id
 	elif doc.get("player_id") != id:
-		return {"ok": false, "doc": {}, "source": "", "notes": r["notes"], "reason": "the file belongs to another player"}
-	return {"ok": true, "doc": doc, "source": r["source"], "notes": r["notes"], "reason": ""}
+		return refuse.call("the file belongs to another player", r["notes"])
+	return {"ok": true, "doc": doc, "source": r["source"], "notes": r["notes"], "reason": "", "later": false}
 
 
 func _save_files(files: Dictionary, now: int) -> Dictionary:
@@ -478,6 +604,20 @@ func _save_files(files: Dictionary, now: int) -> Dictionary:
 
 
 func _commit(files: Dictionary) -> Dictionary:
+	# 0. an earlier save stopped half way: finish it first. Its journal is the only record
+	# that can make those files whole, so it is never dropped before they are. (A damaged
+	# one can repair nothing; the new journal replaces it.)
+	if FileAccess.file_exists(_p(JOURNAL)) and not _journal_applied:
+		var old := read_journal()
+		if old["busy"]:
+			return {"ok": false, "reason": "an earlier save is still unfinished: " + old["reason"]}
+		if old["ok"]:
+			var redo := _apply(old["files"], false)
+			if not redo["ok"]:
+				return {"ok": false, "reason": "an earlier save is still unfinished: " + redo["reason"]}
+			_journal_applied = true
+			if before_journal_swap.is_valid():
+				before_journal_swap.call()
 	# 1. commit point. The file contents travel as one JSON string with its SHA-256, so
 	# load can tell an intact journal from a damaged one before using any of it.
 	var files_json := JSON.stringify(files)
@@ -490,21 +630,49 @@ func _commit(files: Dictionary) -> Dictionary:
 	f.close()
 	if FileAccess.get_file_as_string(_p(JOURNAL_TMP)) != text:
 		return {"ok": false, "reason": "journal read-back mismatch"}
-	if FileAccess.file_exists(_p(JOURNAL)):
-		DirAccess.remove_absolute(_p(JOURNAL)) # an older, already-applied-or-replayable journal
-	if DirAccess.rename_absolute(_p(JOURNAL_TMP), _p(JOURNAL)) != OK:
+	if FileAccess.file_exists(_p(JOURNAL)) and _remove(_p(JOURNAL)) != OK:   # fully applied in step 0 (or damaged)
+		return {"ok": false, "reason": "the journal of the last save is in use by another program"}
+	if LocalSaveBackend.retry_io(func() -> Error: return DirAccess.rename_absolute(_p(JOURNAL_TMP), _p(JOURNAL))) != OK:
 		return {"ok": false, "reason": "cannot commit journal"}
+	_journal_applied = false
 	if crash_after == "journal":
 		return {"ok": false, "reason": "simulated crash after journal"}
 	# 2. apply
 	var applied := _apply(files, true)
 	if not applied["ok"]:
 		return applied # journal stays: the next load replays it
+	_journal_applied = true
 	if crash_after == "player":
 		return {"ok": false, "reason": "simulated crash before journal removal"}
-	# 3. done
-	DirAccess.remove_absolute(_p(JOURNAL))
+	# 3. done. If the journal cannot be deleted now, finish_journal does it later.
+	_remove(_p(JOURNAL))
 	return {"ok": true, "reason": ""}
+
+
+## True while the journal on disk is one this store has written completely into the files:
+## then it only has to be deleted.
+var _journal_applied := false
+
+
+## Finishes what a journal left behind still needs: its files are written (unless this store
+## already did), only then is it deleted. "" = no journal is left, else why it is still there.
+## Called before a player is loaded and with every heartbeat of the server.
+func finish_journal(now: int) -> String:
+	if not FileAccess.file_exists(_p(JOURNAL)):
+		return ""
+	if not allowed or not holds_lock():
+		return "no lock: another process may own this world"
+	if not _journal_applied:
+		var entered := _enter_commit(now)
+		if entered != "":
+			return entered
+		var j := read_journal()
+		var applied: Dictionary = _apply(j["files"], false) if j["ok"] else j
+		_leave_commit()
+		if not applied["ok"]:
+			return applied["reason"]
+		_journal_applied = true
+	return "" if _remove(_p(JOURNAL)) == OK else "the finished journal is in use by another program"
 
 
 func _apply(files: Dictionary, allow_crash: bool) -> Dictionary:
@@ -529,13 +697,17 @@ func _apply(files: Dictionary, allow_crash: bool) -> Dictionary:
 # ---------------------------------------------------------------- journal check / diagnosis
 
 ## Read-only. {"ok", "reason", "files"}: ok only if the journal is the current version,
-## its hash matches, and every document in it is a valid save for a known file.
+## its hash matches, and every document in it is a valid save for a known file. "busy": it
+## could not be opened, so nothing is known about it (never treat that as damaged).
 func read_journal() -> Dictionary:
 	var bad := func(reason: String) -> Dictionary:
-		return {"ok": false, "reason": reason, "files": {}}
-	var text := FileAccess.get_file_as_string(_p(JOURNAL))
+		return {"ok": false, "reason": reason, "files": {}, "busy": false}
+	var got := LocalSaveBackend.read_file(_p(JOURNAL))
+	if got["state"] == "busy":
+		return {"ok": false, "reason": "journal.json is in use by another program", "files": {}, "busy": true}
+	var text: String = got["text"]
 	if text.is_empty():
-		return bad.call("empty or unreadable")
+		return bad.call("empty")
 	var j: Variant = JSON.parse_string(text)
 	if typeof(j) != TYPE_DICTIONARY:
 		return bad.call("not a JSON object (truncated or corrupt)")
@@ -563,7 +735,7 @@ func read_journal() -> Dictionary:
 		var n := SaveSchema.normalize(doc, 0) # here it only converts JSON floats back to ints
 		if not n["ok"] or doc["quarantine"].size() != q_before:
 			return bad.call("%s needed repair" % base)
-	return {"ok": true, "reason": "", "files": files}
+	return {"ok": true, "reason": "", "files": files, "busy": false}
 
 
 ## Read-only report of every file in the world directory, for a person deciding how to
@@ -600,6 +772,8 @@ func load_save(now: int) -> Dictionary:
 	# (The data files may be half old / half new; only the journal knows which.)
 	if FileAccess.file_exists(_p(JOURNAL)):
 		var check := read_journal()
+		if check["busy"]:
+			return fail.call("%s. Nothing was changed." % check["reason"])
 		if not check["ok"]:
 			return fail.call("JournalDamaged: %s. Nothing was changed. See docs/SAVE_RECOVERY.md." % check["reason"])
 		var entered := _enter_commit(now)
@@ -609,7 +783,9 @@ func load_save(now: int) -> Dictionary:
 		if not applied["ok"]:
 			_leave_commit()
 			return fail.call("journal replay failed: " + applied["reason"])
-		DirAccess.remove_absolute(_p(JOURNAL))
+		_journal_applied = true
+		if _remove(_p(JOURNAL)) != OK:
+			notes.append("the finished journal is in use by another program; deleted later")
 		_leave_commit()
 		notes.append("replayed journal from an interrupted save")
 		source = "journal"
@@ -619,11 +795,19 @@ func load_save(now: int) -> Dictionary:
 	var wb := LocalSaveBackend.new(dir_path, WORLD_BASE)
 	var pb := LocalSaveBackend.new(dir_path, _player_base())
 	var w := wb.load_save(now)
-	var pl := pb.load_save(now)
+	# Once a player has taken over the old single-player pack, player_local.json is only a
+	# keepsake: whatever happened to it, it must not keep the world closed. (Server only: the
+	# standalone game would play on, and save over, that file.)
+	var adopted: bool = player_id == "local" and StoreAuthority.role() == "server" \
+		and (FileAccess.file_exists(_p(ADOPTED_FILE)) or (w["ok"] and w["data"].has(LEGACY_FIELD)))
+	var pl := pb.load_save(now, not adopted)
 	for n in w["notes"] + pl["notes"]:
 		notes.append(n)
 	if not w["ok"]:
 		return fail.call("world: " + w["reason"])
+	if adopted and (not pl["ok"] or SaveSchema.check_invariants(join(w["data"], pl["data"])) != ""):
+		notes.append("%s.json is not usable; ignored, its pack already belongs to a player" % _player_base())
+		pl = {"ok": true, "data": SaveSchema.create_template(), "source": "adopted", "reason": ""}
 	if not pl["ok"]:
 		return fail.call("player: " + pl["reason"])
 

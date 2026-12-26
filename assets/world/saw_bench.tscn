@@ -1,0 +1,8 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://assets/world/meshes/saw_bench.res" id="1_yvuka"]
+
+[node name="SawBench" type="Node3D" unique_id=1798222578]
+
+[node name="Mesh" type="MeshInstance3D" parent="." unique_id=1124771709]
+mesh = ExtResource("1_yvuka")

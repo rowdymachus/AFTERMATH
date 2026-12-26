@@ -1,0 +1,122 @@
+[gd_resource type="Theme" load_steps=9 format=3]
+
+[sub_resource type="SystemFont" id="serif"]
+font_names = PackedStringArray("Palatino Linotype", "Book Antiqua", "Georgia", "serif")
+font_weight = 700
+
+[sub_resource type="StyleBoxFlat" id="panel"]
+bg_color = Color(0.118, 0.094, 0.075, 0.84)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.45, 0.35, 0.24, 0.9)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+content_margin_left = 12.0
+content_margin_top = 8.0
+content_margin_right = 12.0
+content_margin_bottom = 8.0
+
+[sub_resource type="StyleBoxFlat" id="slot"]
+bg_color = Color(0.2, 0.16, 0.125, 0.95)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.36, 0.28, 0.2, 1)
+corner_radius_top_left = 3
+corner_radius_top_right = 3
+corner_radius_bottom_right = 3
+corner_radius_bottom_left = 3
+content_margin_left = 4.0
+content_margin_top = 4.0
+content_margin_right = 4.0
+content_margin_bottom = 4.0
+
+[sub_resource type="StyleBoxFlat" id="key"]
+bg_color = Color(0.91, 0.85, 0.72, 1)
+border_width_bottom = 3
+border_color = Color(0.6, 0.5, 0.36, 1)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+content_margin_left = 9.0
+content_margin_top = 1.0
+content_margin_right = 9.0
+content_margin_bottom = 3.0
+
+[sub_resource type="StyleBoxFlat" id="message"]
+bg_color = Color(0.118, 0.094, 0.075, 0.72)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+content_margin_left = 12.0
+content_margin_top = 4.0
+content_margin_right = 14.0
+content_margin_bottom = 4.0
+
+[sub_resource type="StyleBoxFlat" id="warning"]
+bg_color = Color(0.93, 0.66, 0.2, 0.97)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.36, 0.2, 0.03, 1)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+content_margin_left = 16.0
+content_margin_top = 8.0
+content_margin_right = 18.0
+content_margin_bottom = 9.0
+
+[sub_resource type="StyleBoxFlat" id="backdrop"]
+bg_color = Color(0.086, 0.07, 0.057, 1)
+
+[resource]
+default_font_size = 16
+Label/colors/font_color = Color(0.95, 0.91, 0.82, 1)
+PanelContainer/styles/panel = SubResource("panel")
+HBoxContainer/constants/separation = 8
+VBoxContainer/constants/separation = 6
+SlotPanel/base_type = &"PanelContainer"
+SlotPanel/styles/panel = SubResource("slot")
+KeyPanel/base_type = &"PanelContainer"
+KeyPanel/styles/panel = SubResource("key")
+MessagePanel/base_type = &"PanelContainer"
+MessagePanel/styles/panel = SubResource("message")
+WarningPanel/base_type = &"PanelContainer"
+WarningPanel/styles/panel = SubResource("warning")
+Backdrop/base_type = &"Panel"
+Backdrop/styles/panel = SubResource("backdrop")
+KeyLabel/base_type = &"Label"
+KeyLabel/colors/font_color = Color(0.17, 0.12, 0.08, 1)
+KeyLabel/font_sizes/font_size = 17
+SmallLabel/base_type = &"Label"
+SmallLabel/colors/font_color = Color(0.82, 0.76, 0.65, 1)
+SmallLabel/font_sizes/font_size = 13
+WorldLabel/base_type = &"Label"
+WorldLabel/colors/font_color = Color(0.96, 0.93, 0.86, 1)
+WorldLabel/colors/font_outline_color = Color(0.1, 0.08, 0.06, 0.8)
+WorldLabel/constants/outline_size = 5
+WorldLabel/font_sizes/font_size = 13
+WarningTitle/base_type = &"Label"
+WarningTitle/colors/font_color = Color(0.16, 0.09, 0.02, 1)
+WarningTitle/fonts/font = SubResource("serif")
+WarningTitle/font_sizes/font_size = 19
+WarningText/base_type = &"Label"
+WarningText/colors/font_color = Color(0.16, 0.09, 0.02, 1)
+WarningText/font_sizes/font_size = 14
+GameTitle/base_type = &"Label"
+GameTitle/colors/font_color = Color(0.93, 0.76, 0.45, 1)
+GameTitle/fonts/font = SubResource("serif")
+GameTitle/font_sizes/font_size = 46
+Heading/base_type = &"Label"
+Heading/fonts/font = SubResource("serif")
+Heading/font_sizes/font_size = 24

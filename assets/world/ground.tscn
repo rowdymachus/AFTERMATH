@@ -1,0 +1,9 @@
+[gd_scene format=3]
+
+[ext_resource type="PlaneMesh" path="res://assets/world/meshes/ground.res" id="1_rpj76"]
+
+[node name="Ground" type="Node3D" unique_id=1604629468]
+
+[node name="Mesh" type="MeshInstance3D" parent="." unique_id=1305726375]
+cast_shadow = 0
+mesh = ExtResource("1_rpj76")

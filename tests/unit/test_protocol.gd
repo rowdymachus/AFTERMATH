@@ -341,3 +341,11 @@ func test_p15_strict_utf8_before_parsing() -> bool:
 		check(not Protocol.is_valid_utf8(b), k)
 		check_eq(Protocol.decode_c2s(b)["reason"], "NotUtf8", k)
 	return true
+
+
+func test_p16_a_hello_that_can_never_work_is_told_why() -> bool:
+	for c in [["BadKey", {"type": "hello", "name": "a", "key": "short"}], ["BadName", {"type": "hello", "name": "", "key": KEY}]]:
+		var g := Protocol.PeerGuard.new()
+		var r := g.admit(_b(c[1]), 0.0)
+		check(r["action"] == "disconnect" and r["reason"] == c[0], "%s: %s" % [c[0], str(r)])
+	return true

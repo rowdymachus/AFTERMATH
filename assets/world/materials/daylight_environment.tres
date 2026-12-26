@@ -1,0 +1,19 @@
+[gd_resource type="Environment" format=3]
+
+[ext_resource type="Material" path="res://assets/world/materials/sky.tres" id="1_js1gw"]
+
+[sub_resource type="Sky" id="Sky_yw1w6"]
+sky_material = ExtResource("1_js1gw")
+radiance_size = 2
+
+[resource]
+background_mode = 2
+sky = SubResource("Sky_yw1w6")
+ambient_light_source = 3
+ambient_light_energy = 0.9
+tonemap_mode = 2
+tonemap_white = 1.6
+fog_enabled = true
+fog_light_color = Color(0.7, 0.8, 0.86, 1)
+fog_density = 0.0022
+fog_sky_affect = 0.0

@@ -112,7 +112,7 @@ func _receive(peer: ENetPacketPeer, bytes: PackedByteArray, now: float) -> void:
 					# from the cache and never executed twice.
 					var res: Dictionary = server.network_request(p["player"], msg["intent"])
 					var out := {"seq": msg["seq"], "ok": res["ok"], "reason": res["reason"]}
-					for k in ["item_id", "quantity", "remaining", "replayed"]:
+					for k in ["item_id", "quantity", "remaining", "replayed", "saved"]:
 						if res.has(k):
 							out[k] = res[k]
 					guard.remember(msg["seq"], out, now)
@@ -120,7 +120,7 @@ func _receive(peer: ENetPacketPeer, bytes: PackedByteArray, now: float) -> void:
 					r["type"] = "result"
 					_send(peer, r)
 					if res["ok"] and res.has("remaining") and not res.get("replayed", false):
-						_tell_others(peer, {"type": "world", "nodes": server.world_nodes()})
+						tell_nodes(peer)
 				"move":
 					# an INPUT (direction + duration); the server integrates and answers with
 					# the authoritative position. Not seq-cached: n ordering is in ServerMotion.
@@ -145,6 +145,17 @@ func _tell_others(except: ENetPacketPeer, msg: Dictionary) -> void:
 			_send(peer, msg)
 
 
+## Units left on the shared nodes, after a harvest (`except` has its result) or a regrowth.
+func tell_nodes(except: ENetPacketPeer = null) -> void:
+	_tell_others(except, {"type": "world", "nodes": server.world_nodes()})
+
+
+## A save that had failed is now on disk, with everything that was waiting. Same "world"
+## message as above (an older client ignores the extra field).
+func tell_saved() -> void:
+	_tell_others(null, {"type": "world", "saved": true})
+
+
 func _send(peer: ENetPacketPeer, msg: Dictionary) -> void:
 	peer.send(CHANNEL, Protocol.encode(msg), ENetPacketPeer.FLAG_RELIABLE)
 
@@ -153,8 +164,9 @@ func _send(peer: ENetPacketPeer, msg: Dictionary) -> void:
 func _drop(peer: ENetPacketPeer, reason: String) -> void:
 	if not _peers.has(peer):
 		return
-	# reason is one of our own constants (PeerGuard / ServerMain), never packet text
-	_send(peer, {"type": "refuse", "reason": reason})
+	# reason is one of our own constants (PeerGuard / ServerMain), never packet text; the pid
+	# lets a launcher tell its own server from another one on the same port (as in welcome)
+	_send(peer, {"type": "refuse", "reason": reason, "server_pid": OS.get_process_id()})
 	peer.peer_disconnect_later()
 	_closed(peer, reason)
 

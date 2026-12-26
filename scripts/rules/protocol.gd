@@ -322,9 +322,10 @@ class PeerGuard:
 		_expire(now)
 		var d := Protocol.decode_c2s(bytes)
 		if not d["ok"]:
-			if d["reason"] == "Version" and not greeted:
-				_count("Version")
-				return {"action": "disconnect", "reason": "Version"}
+			if d["reason"] in ["Version", "BadName", "BadKey"] and not greeted:
+				# this client can never get in: tell it why instead of letting it time out
+				_count(d["reason"])
+				return {"action": "disconnect", "reason": d["reason"]}
 			return _strike(d["reason"], now)
 		var msg: Dictionary = d["msg"]
 		var kind: String = msg["type"]

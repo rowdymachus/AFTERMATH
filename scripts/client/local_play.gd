@@ -19,11 +19,14 @@ extends Node
 ##     again) for up to RECONNECT_TIMEOUT; child gone: report and exit, never restart it
 ##   - stop requests need the native helper (NativeStop). Without it the request is
 ##     refused (NativeUnavailable): the child is left running and ends by its idle stop
+##   - refused by our own child: a reason that will not change by waiting (REFUSED) is shown
+##     at once and ends the launcher (exit 9); anything else is tried again
 ## Exit codes: 0 clean, 7 server stopped incomplete, 9 server refused / stopped / could
 ## not start, 11 not ready in time (stop requested), 12 server still running after the
 ## stop wait or stop refused (left running).
 
 const READY_TIMEOUT := 15.0
+const READY_TIMEOUT_WINDOWS := 40.0   # lock checks there start PowerShell, slow on old PCs
 const STOP_WAIT := 10.0
 const TRIES := 10
 ## The child ALWAYS gets a bounded idle stop, whatever the arguments say, so a child we can
@@ -36,6 +39,22 @@ const RECONNECT_TIMEOUT := 12.0
 const EXIT_MEANING := {0: "stopped", 2: "world is open in another game", 3: "world could not be loaded",
 	4: "bad arguments", 5: "lost the world lock", 6: "stop control refused (a stop request is already there, or a bad stop path)",
 	7: "stopped but incomplete", 8: "port in use"}
+## Refusals that waiting cannot change, in words for the player.
+const REFUSED := {
+	"ProfileUnreadable": "your saved player file in this world is damaged or does not fit it. Nothing was changed or deleted; the world itself is fine.",
+	"WorldFull": "this world already has the most players it can hold.",
+	"NameInUse": "another player in this world is already using your name.",
+	"BadName": "the game server does not accept your player name.",
+	"BadKey": "the game server does not accept your player key (the file dev_identity.key).",
+	"Version": "the game and its server are different versions. Please update the game.",
+}
+## Why we were still waiting when the time ran out, if the server said so.
+const WAITED_FOR := {
+	"SaveFailed": "the game server cannot save the world right now. Another program may be using the save files, or the disk may be full.",
+	"WorldBusy": "the game server cannot check the lock file of this world right now. Another program may be using the save files. Your saved player file is not the problem.",
+	"ProfileBusy": "your saved player file is in use by another program. Please try again in a minute.",
+	"AlreadyConnected": "you are already playing in this world in another window.",
+}
 
 var _name := "player"
 var _port := 24700
@@ -56,8 +75,10 @@ var _scene: NetScene
 var _drive: PlayScript
 var _greeted := false        ## welcomed on the CURRENT connection
 var _why := ""
+var _refusal := ""           ## the last reason our own server gave for not letting us in
 ## Set by scenes/play_local.tscn (started from the editor, no console to read):
 var show_status := false        ## keep a failure on screen for a few seconds before exiting
+var camera_kick := true         ## false: the scene starts without it (NetScene)
 var lock_wait := 0.0            ## seconds to wait for the previous session's server to finish
 var _restart_in := -1.0
 var _exit_in := -1.0
@@ -97,6 +118,11 @@ static func bounded_idle(seconds: float) -> float:
 	return clampf(seconds, IDLE_MIN, IDLE_MAX) if is_finite(seconds) and seconds > 0.0 else IDLE_DEFAULT
 
 
+## Was the player already in the world? (The waiting screen words a failure by this.)
+func was_playing() -> bool:
+	return _welcomed
+
+
 func _start_child() -> void:
 	var project := ProjectSettings.globalize_path("res://").trim_suffix("/")
 	var world := ClientStopRequest.world_dir()
@@ -120,6 +146,20 @@ func _fail(text: String) -> void:
 	status.emit("Sorry: " + text)
 	_exit_in = 8.0
 	_exit_code = 9
+
+
+## Ends the launcher; after a failure a player in the window is told why first.
+func _end(code: int) -> void:
+	var text: String = {"timeout": WAITED_FOR.get(_refusal, "the game server took too long to start. Please try again in a minute."),
+		"refused": REFUSED.get(_refusal, ""),
+		"lost": "the connection to the game server was lost."}.get(_why, "")
+	if not show_status or text == "":
+		get_tree().quit(code)
+		return
+	_phase = "failed"
+	status.emit("Sorry: " + text)
+	_exit_in = 8.0
+	_exit_code = code
 
 
 func _child_code() -> int:
@@ -187,16 +227,7 @@ func _tick_connection(delta: float) -> void:
 					# port (found by tests/lifecycle.sh: the client was welcomed by a
 					# foreign server and then asked the wrong world to stop).
 					if int(m.get("server_pid", -1)) != _pid:
-						print("[launcher] port %d answered by another server (pid %s), not ours; disconnecting" % [_port, str(m.get("server_pid"))])
-						_net.send({"type": "bye"})
-						_net.flush()
-						_net.close()
-						_net = null
-						# Never knock on that port again: every visit resets the other
-						# server's idle stop, and if it is our own previous server we would
-						# wait for it forever (owner's PC, 2026-12-23). Our child cannot
-						# have this port, so it ends by itself; the next one gets a new port.
-						_retry_in = INF
+						_leave_other_server(m)
 						return
 					print("[client] %s as %s by the local server (pid %d, port %d)" % ["welcomed back" if _welcomed else "welcomed",
 						str(m.get("name")), _pid, _port])
@@ -209,6 +240,7 @@ func _tick_connection(delta: float) -> void:
 					if _scene == null:
 						_scene = NetScene.new()
 						_scene.name = "NetScene"
+						_scene.camera_kick = camera_kick
 						_scene.send.connect(func(msg: Dictionary) -> void: if _net != null: _net.send(msg))
 						add_child(_scene)
 					_scene.on_welcome(m)
@@ -216,7 +248,9 @@ func _tick_connection(delta: float) -> void:
 				elif _greeted and _scene != null and m["type"] in ["correct", "result", "world"]:
 					_scene.on_message(m)
 				elif m["type"] == "refuse":
-					print("[client] refused: ", str(m.get("reason")))
+					_on_refused(m)
+					if _net == null or _phase == "stopping":
+						return
 			"disconnected":
 				_net.close()
 				_net = null
@@ -224,12 +258,44 @@ func _tick_connection(delta: float) -> void:
 					_lost("disconnected")
 					return
 				_retry_in = 0.5      # server not listening yet (or still busy): try again
-	if _phase == "starting" and _since_start > READY_TIMEOUT:
-		print("[launcher] server not ready after %.0f s" % READY_TIMEOUT)
+	var ready_limit := READY_TIMEOUT_WINDOWS if OS.get_name() == "Windows" else READY_TIMEOUT
+	if _phase == "starting" and _since_start > ready_limit:
+		print("[launcher] server not ready after %.0f s" % ready_limit)
 		_begin_stop("timeout")
 	elif _phase == "reconnecting" and _t > RECONNECT_TIMEOUT:
 		print("[launcher] could not reconnect within %.0f s" % RECONNECT_TIMEOUT)
 		_begin_stop("lost")
+
+
+## Something else answered on our port (or our own previous server).
+func _leave_other_server(m: Dictionary) -> void:
+	print("[launcher] port %d answered by another server (pid %s), not ours; disconnecting" % [_port, str(m.get("server_pid"))])
+	if _net != null:
+		_net.send({"type": "bye"})
+		_net.flush()
+		_net.close()
+		_net = null
+	# Never knock on that port again: every visit resets the other server's idle stop, and if
+	# it is our own previous server we would wait for it forever (owner's PC, 2026-12-23). Our
+	# child cannot have this port, so it ends by itself; the next one gets a new port.
+	_retry_in = INF
+
+
+## A server refused us. Only our own child's answer says anything about us; a reason that
+## waiting cannot change is told to the player at once.
+func _on_refused(m: Dictionary) -> void:
+	print("[client] refused: ", str(m.get("reason")))
+	if not m.has("server_pid"):
+		return
+	if int(m["server_pid"]) != _pid:
+		_leave_other_server(m)
+		return
+	_refusal = str(m.get("reason"))
+	if not REFUSED.has(_refusal):
+		return                       # temporary: the disconnect that follows tries again
+	print("[launcher] cannot play: ", REFUSED[_refusal])
+	status.emit("Sorry: " + REFUSED[_refusal])
+	_begin_stop("refused")
 
 
 ## The connection is gone but our child may still run: keep the scene, try again.
@@ -279,7 +345,7 @@ func _begin_stop(why: String) -> void:
 		if _net != null:
 			_net.close()
 			_net = null
-		get_tree().quit(11 if why == "timeout" else 12)
+		_end({"timeout": 11, "refused": 9}.get(why, 12))
 
 
 func _tick_stopping(_delta: float) -> void:
@@ -291,9 +357,9 @@ func _tick_stopping(_delta: float) -> void:
 			_net.close()
 		print("[launcher] server exited %d (%s)" % [code, EXIT_MEANING.get(code, "unexpected")])
 		if _why == "timeout":
-			get_tree().quit(11)
-		elif _why == "lost":
-			get_tree().quit(9)
+			_end(11)
+		elif _why in ["lost", "refused"]:
+			_end(9)
 		else:
 			get_tree().quit(0 if code == 0 else (7 if code == 7 else 9))
 		return

@@ -59,7 +59,8 @@ lock kept as `world.lock.dead-<time>-<id>`), so most people never need this sect
 3. If you cannot establish this for certain (another computer you cannot check, a PID
    you cannot identify): **stop**. Leave the world closed. Opening it is the unsafe option.
 4. Only then rename `world.lock` to `world.lock.manual-<date>` (do not delete it), and
-   the same for `world.commit` if present. Start the server; it decides about any
+   the same for `world.commit` and `world.lock.takeover` if present (a takeover that was
+   killed half way leaves the last one; while it is there no dead lock is taken over). Start the server; it decides about any
    journal (replays if intact, refuses if not).
 
 Note: since the 2026-12-19 recovery change, a server whose lock folder cannot be removed at shutdown (for

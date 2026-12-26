@@ -14,7 +14,7 @@ bad() { echo "  FAIL $1"; fail=1; }
 # world content hash, ignoring world.lock (heartbeat) and the player doc, which a welcome
 # legitimately rewrites (a fresh request-id epoch, ledger v2; checked separately below), and
 # the .bak copies that any save leaves (world.json itself must stay byte-identical).
-tree_hash() { (cd "$1" 2>/dev/null && find . -path ./world.lock -prune -o -name 'player_*.json*' -prune -o -name world.json -prune -o -name '*.bak' -prune -o -print0 | sort -z | xargs -0 -I{} sh -c 'if [ -f "{}" ]; then echo "{} $(sha256sum < "{}")"; else echo "{} dir"; fi') | sha256sum; }
+tree_hash() { (cd "$1" 2>/dev/null && find . -path ./world.lock -prune -o -name 'player_*.json*' -prune -o -name world.json -prune -o -name player_local.adopted -prune -o -name '*.bak' -prune -o -print0 | sort -z | xargs -0 -I{} sh -c 'if [ -f "{}" ]; then echo "{} $(sha256sum < "{}")"; else echo "{} dir"; fi') | sha256sum; }
 waitfor() { for i in $(seq 1 150); do grep -q "$2" "$1" && return 0; sleep 0.1; done; return 1; }
 srv() { "$GODOT" --headless --path "$ROOT" -- --server "$@" 2>&1; }
 cli() { "$GODOT" --headless --path "$ROOT" -- --client "$@" 2>&1; }
@@ -62,6 +62,7 @@ maxper=$(grep -o "^\[net\] peer [0-9]*" "$DIR/s1.txt" | sort | uniq -c | sort -r
 #    request-id epochs; nothing else in the world changes and nothing is created twice
 [ "$before" = "$(tree_hash "$W")" ] && ok "no other file in the world folder changed" || bad "world changed during handshakes"
 cmp -s "$DIR/local_before.json" "$W/player_local.json" && ok "player_local.json byte-identical (the backup of the old pack)" || bad "player_local.json changed"
+grep -q "\"local_profile_adopted_by\": *\"$(cat "$W/player_local.adopted")\"" "$W/world.json" && ok "player_local.adopted names the same player as world.json" || bad "adoption records differ"
 python3 - "$DIR/world_before.json" "$W" <<'PY' && ok "world.json: only 'who took over the old pack' was added; 4 planks exist once, every other player file is empty" || bad "joins changed more than they may"
 import glob, json, sys
 a, b = json.load(open(sys.argv[1])), json.load(open(sys.argv[2] + "/world.json"))

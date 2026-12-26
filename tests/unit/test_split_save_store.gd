@@ -694,3 +694,170 @@ func test_x26_migration_state_selection_with_the_g2_source_present() -> bool:
 	fresh.release_lock()
 	_cleanup_all(j)
 	return true
+
+
+# ---- files in use, lock records, the adopted pack (review 2026-12-25)
+
+func _hold(name: String) -> void:
+	LocalSaveBackend.is_held = func(path: String) -> bool: return path.get_file() == name
+
+
+func _crashed_store(d: String, where: String) -> SplitSaveStore:
+	var st := _store(d)
+	st.save(_state(8, 0), NOW)
+	st.crash_after = where
+	st.save(_state(4, 1), NOW + 1)
+	var fresh := SplitSaveStore.new(d)
+	fresh.is_alive = func(_pid: int) -> bool: return false
+	check(fresh.acquire_lock("restarted", NOW + 2)["ok"])
+	return fresh
+
+
+func test_x27_a_world_file_in_use_refuses_the_start_instead_of_loading_the_backup() -> bool:
+	var d := _dir()
+	var st := _store(d)
+	st.save(_state(8, 0), NOW)
+	st.save(_state(4, 1), NOW)
+	var before := _snapshot(d)
+	for name in ["world.json", "player_local.json"]:
+		_hold(name)
+		var r := st.load_save(NOW + 1)
+		LocalSaveBackend.is_held = Callable()
+		check(not r["ok"] and "in use" in r["reason"], "%s: %s" % [name, _summary(r)])
+		check(_snapshot(d) == before, "%s: nothing written" % name)
+	check_eq(_summary(st.load_save(NOW + 2)), "4 planks, 1 walls", "then the newest save opens:")
+	st.release_lock()
+	_cleanup_all(d)
+	return true
+
+
+func test_x28_a_journal_in_use_is_neither_damaged_nor_dropped() -> bool:
+	var d := _dir()
+	var st := _crashed_store(d, "world")
+	var before := _snapshot(d)
+	_hold("journal.json")
+	var r := st.load_save(NOW + 3)
+	check(not r["ok"] and "in use" in r["reason"] and not "JournalDamaged" in r["reason"], str(r["reason"]))
+	check(not st.save(_state(0, 2), NOW + 3)["ok"], "a save does not replace it")
+	check("in use" in st.finish_journal(NOW + 3), "nor does finishing it")
+	LocalSaveBackend.is_held = Callable()
+	check(_snapshot(d) == before, "nothing changed")
+	check_eq(_summary(st.load_save(NOW + 4)), "4 planks, 1 walls", "later it is replayed:")
+	st.release_lock()
+	_cleanup_all(d)
+	return true
+
+
+func test_x29_the_lock_record_is_whole_at_every_moment() -> bool:
+	var d := _dir()
+	var a := _store(d)
+	var path := d.path_join("world.lock/owner.json")
+	var first := FileAccess.get_file_as_string(path)
+	var seen := []
+	# the moment before the new record goes in: the old one must be there, untouched
+	a.rename_op = func(from: String, to: String) -> Error:
+		seen.append([FileAccess.get_file_as_string(to), JSON.parse_string(FileAccess.get_file_as_string(from))])
+		return DirAccess.rename_absolute(from, to)
+	check(a.heartbeat(NOW + 5), "heartbeat")
+	check(seen.size() == 1 and seen[0][0] == first and seen[0][1]["heartbeat"] == NOW + 5, "old whole beside new whole: %s" % str(seen))
+	# another program holds the record: it stays as it is and the lock is still ours
+	a.rename_op = func(_f: String, _t: String) -> Error: return ERR_FILE_CANT_WRITE
+	var held := FileAccess.get_file_as_string(path)
+	for i in 10:
+		check_eq(a.heartbeat_state(NOW + 10 + i), "ok", "record in use:")
+	check(FileAccess.get_file_as_string(path) == held and a.holds_lock(), "old record whole, lock kept")
+	check(a.save(_state(8, 0), NOW + 20)["ok"] == false, "no save without a signed mutex")
+	check(not DirAccess.dir_exists_absolute(d.path_join("world.commit")), "and no unsigned mutex left behind")
+	a.rename_op = DirAccess.rename_absolute
+	check(a.save(_state(8, 0), NOW + 21)["ok"], "saves again")
+	a.release_lock()
+	check(not DirAccess.dir_exists_absolute(d.path_join("world.lock")), "released, no stray temp file keeps the folder")
+	_cleanup_all(d)
+	return true
+
+
+func test_x30_a_kill_while_the_lock_record_is_replaced() -> bool:
+	var host := SplitSaveStore.host_id()
+	var whole := JSON.stringify({"name": "x", "token": "t", "generation": 1, "host": host, "pid": 4242, "heartbeat": NOW})
+	# [owner.json, owner.json.tmp, is the owner alive, may the next server open the world]
+	var rows := [
+		[null, whole, false, true], [null, whole, true, false],
+		[whole, "{half", false, true], [whole, "", true, false],
+		[null, "{half", false, false], [null, null, false, false],
+		["{half", whole, false, false],                      # a damaged record is never guessed at
+	]
+	for row in rows:
+		var d := _world_with_data()
+		DirAccess.make_dir_absolute(d.path_join("world.lock"))
+		for i in 2:
+			if row[i] != null:
+				_write(d.path_join("world.lock/owner.json" + ["", ".tmp"][i]), row[i])
+		var before := _tree(d)
+		var b := SplitSaveStore.new(d)
+		b.is_alive = func(_pid: int) -> bool: return row[2]
+		var r := b.acquire_lock("next", NOW)
+		check_eq(r["ok"], row[3], "%s: %s" % [str(row), str(r)])
+		if row[3]:
+			check_eq(_summary(b.load_save(NOW)), "4 planks, 1 walls")
+			b.release_lock()
+		else:
+			check(_tree(d) == before, "refusal changed nothing: %s" % str(row))
+		_cleanup_all(d)
+	# the owner itself lives on after such a half replace (its move failed, the old file was gone)
+	var e := _dir()
+	var a := _store(e)
+	var path := e.path_join("world.lock/owner.json")
+	DirAccess.rename_absolute(path, path + ".tmp")
+	check(a.holds_lock(), "the temp file is the record")
+	a.rename_op = func(_f: String, _t: String) -> Error: return ERR_FILE_CANT_WRITE
+	var only := FileAccess.get_file_as_string(path + ".tmp")
+	check_eq(a.heartbeat_state(NOW + 1), "ok")
+	check_eq(FileAccess.get_file_as_string(path + ".tmp"), only, "the only whole record is never rewritten in place:")
+	a.rename_op = DirAccess.rename_absolute
+	check(a.heartbeat(NOW + 2) and FileAccess.file_exists(path), "put back by the next heartbeat")
+	a.release_lock()
+	_cleanup_all(e)
+	return true
+
+
+func test_x31_a_kill_while_the_save_mutex_is_signed() -> bool:
+	var other := {"name": "x", "token": "t", "host": SplitSaveStore.host_id(), "pid": 4242, "started": NOW}
+	for row in [["{half", true, true], ["", true, true], [JSON.stringify(other), false, true], [JSON.stringify(other), true, false]]:
+		var d := _dir()
+		var st := _store(d)
+		st.is_alive = func(_pid: int) -> bool: return row[1]
+		DirAccess.make_dir_absolute(d.path_join("world.commit"))
+		_write(d.path_join("world.commit/by.json.tmp"), row[0])
+		check_eq(st.save(_state(4, 1), NOW)["ok"], row[2], "by.json.tmp %s, writer alive=%s:" % [row[0].left(12), row[1]])
+		check_eq(DirAccess.dir_exists_absolute(d.path_join("world.commit")), not row[2])
+		st.release_lock()
+		_cleanup_all(d)
+	return true
+
+
+func test_x32_a_damaged_old_pack_matters_only_until_it_is_adopted() -> bool:
+	for record in ["none", "world", "file"]:
+		var d := _dir()
+		var st := _store(d)
+		var parts := SplitSaveStore.split(_state(8, 0), "local")
+		if record == "world":
+			parts["world"][SplitSaveStore.LEGACY_FIELD] = "k" + "0".repeat(32)
+		for i in 2:                                          # twice: a .bak exists too
+			check(st.save_docs(parts["world"], {"local": parts["player"]}, NOW)["ok"])
+		if record == "file":
+			_write(d.path_join(SplitSaveStore.ADOPTED_FILE), "k" + "0".repeat(32))
+		for n in ["player_local.json", "player_local.json.bak"]:
+			_write(d.path_join(n), "{ bad")
+		var count := DirAccess.get_files_at(d).size()
+		var r := st.load_save(NOW)
+		check_eq(r["ok"], record != "none", "adoption recorded in %s: %s" % [record, r["reason"]])
+		for n in ["player_local.json", "player_local.json.bak"]:
+			check_eq(_bytes(d.path_join(n)), "{ bad", "%s untouched:" % n)
+		if r["ok"]:
+			check_eq(DirAccess.get_files_at(d).size(), count, "no new copies with every start:")
+			_hold("player_local.json")
+			check(st.load_save(NOW)["ok"], "nor does it matter when it is in use")
+			LocalSaveBackend.is_held = Callable()
+		st.release_lock()
+		_cleanup_all(d)
+	return true

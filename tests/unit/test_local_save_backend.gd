@@ -156,3 +156,56 @@ func test_b09_invalid_data_is_never_written() -> bool:
 	check_eq(_wood(b.load_save(NOW)), 5, "good save untouched:")
 	_cleanup(d)
 	return true
+
+
+# ---- a file in use by another program (review 2026-12-25)
+
+func _hold(names: Array, times: int = 1_000_000) -> Array:
+	var left := [times]
+	LocalSaveBackend.is_held = func(path: String) -> bool:
+		if not path.get_file() in names or left[0] <= 0:
+			return false
+		left[0] -= 1
+		return true
+	return left
+
+
+func test_b10_a_save_in_use_is_refused_and_never_replaced_by_the_older_backup() -> bool:
+	var d := _dir()
+	var b := LocalSaveBackend.new(d)
+	b.save(_save_with(5))
+	b.save(_save_with(9))
+	var files := DirAccess.get_files_at(d)
+	_hold([LocalSaveBackend.MAIN])
+	var t0 := Time.get_ticks_msec()
+	var r := b.load_save(NOW)
+	var took := Time.get_ticks_msec() - t0
+	check(not r["ok"] and r["busy"], "refused, not the backup: %s from %s" % [r["ok"], r["source"]])
+	check(took >= 300 and took < 900, "tried again for about half a second: %d ms" % took)
+	check_eq(DirAccess.get_files_at(d), files, "nothing copied aside or changed:")
+	_hold([LocalSaveBackend.MAIN], 3)                    # only for a moment: nobody notices
+	r = b.load_save(NOW)
+	LocalSaveBackend.is_held = Callable()
+	check(r["ok"] and r["source"] == LocalSaveBackend.MAIN and _wood(r) == 9, "a short hold is waited out: %s" % str(r["reason"]))
+	_cleanup(d)
+	return true
+
+
+func test_b11_a_backup_in_use_is_not_a_damaged_backup() -> bool:
+	var d := _dir()
+	var b := LocalSaveBackend.new(d)
+	b.save(_save_with(5))
+	b.save(_save_with(9))
+	_write_raw(d, LocalSaveBackend.MAIN, "{ damaged")
+	_hold([LocalSaveBackend.BAK])
+	var r := b.load_save(NOW)
+	LocalSaveBackend.is_held = Callable()
+	check(not r["ok"] and r["busy"], "main damaged, backup in use: may work later")
+	check(not FileAccess.file_exists(d.path_join("%s.corrupt-%d" % [LocalSaveBackend.MAIN, NOW])), "no copy per attempt")
+	r = b.load_save(NOW)
+	check(r["ok"] and _wood(r) == 5, "then the backup is used")
+	DirAccess.remove_absolute(d.path_join(LocalSaveBackend.MAIN))
+	r = b.load_save(NOW)
+	check(r["ok"] and r["source"] == LocalSaveBackend.BAK, "main missing (crash between renames): the backup is used")
+	_cleanup(d)
+	return true

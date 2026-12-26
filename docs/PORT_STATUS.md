@@ -19,7 +19,7 @@ Roblox model tests at freeze: 168 (all passing in Studio, DEV v44).
 New Godot-only tests: JSON float round trip (1), SaveSchema structures/garbage/JSON (S02, S06, S13),
 GameSession (16, incl. place/dismantle/enclosure/reload), LocalSaveBackend on the real filesystem (9).
 
-Current run: 195 unit tests passed, 0 failed, 15 files; G2 slice scene test 79 passed, 0 failed (IDs in SLICE_CHECKS.md) - headless Godot 4.8 in the cloud workspace.
+Current run: 205 unit tests passed, 0 failed, 15 files; G2 slice scene test 79 passed, 0 failed (IDs in SLICE_CHECKS.md) - headless Godot 4.8 in the cloud workspace.
 Planted-bug checks (throwaway copies, not committed): inventory all-or-nothing removed,
 crafting tool rule off, schema quarantine skipped, coordinate cap removed, session range
 check removed, crash inside a test, enclosure check removed from the session, enclosure window off by one, overlap end inset removed - each was caught. One planted bug (partial commit in

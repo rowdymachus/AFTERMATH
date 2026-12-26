@@ -1,0 +1,10 @@
+[gd_scene format=3]
+
+[ext_resource type="MultiMesh" path="res://assets/world/meshes/grass_patch.res" id="1_jhhki"]
+
+[node name="GrassPatch" type="Node3D" unique_id=1615907516]
+
+[node name="Tufts" type="MultiMeshInstance3D" parent="." unique_id=561424304]
+cast_shadow = 0
+visibility_range_end = 26.0
+multimesh = ExtResource("1_jhhki")
